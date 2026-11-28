@@ -6,10 +6,13 @@ macOS ↔ 安卓手机无线互传，并把手机存储挂成访达里的卷—�
 
 ## 下载安装
 
-1. 打开 [Latest Release](https://github.com/nannanpa/macos-apps/releases/latest)，下载 `BeamMount-1.0.0-arm64.dmg`
+1. 打开 [Latest Release](https://github.com/nannanpa/macos-apps/releases/latest)，下载 `BeamMount-1.1.0-arm64.dmg`（**已内含 FUSE-T 安装包**，不用再上网找依赖）
 2. 打开 DMG，把 **BeamMount** 拖入 Applications 文件夹
 3. 首次打开：安装包未做公证（无签名），若系统提示"无法验证开发者"或"已损坏"，请 **右键点击应用 → 打开 → 打开**；若仍被拦，终端执行 `xattr -cr /Applications/BeamMount.app` 后重试
-4. 首次使用需安装 **FUSE-T**（访达挂载的必需组件，20 多 MB，不需重启）：从 [FUSE-T Releases](https://github.com/macos-fuse-t/fuse-t/releases) 下载 `fuse-t-macos-installer-*.pkg` 双击安装
+4. **首次运行**会弹窗提示安装 FUSE-T（访达挂载必需，20 多 MB）：点「安装 FUSE-T」→ 系统安装器一路「继续」「安装」→ 提示输入 **Mac 开机密码**（不是 Apple ID；输密码时屏幕不显示字符是正常的）→ 装完**不用重启**，再双击一次 BeamMount。
+   - 若安装器打不开：访达 → 应用程序 → 右键 BeamMount → 显示包内容 → `Contents/Resources/FUSE-T-Installer.pkg`，双击它。
+   - 想在终端装也行：`sudo installer -pkg /Applications/BeamMount.app/Contents/Resources/FUSE-T-Installer.pkg -target /`（`sudo` 就是向系统申请管理员权限，回车后输开机密码、屏幕上不显示字符属正常）。
+   - FUSE-T 依其许可随附；许可证原文在 app 包内 `Contents/Resources/FUSE-T-License.txt`。
 
 ## 快速上手
 
@@ -60,7 +63,7 @@ beammount volname --auto        # 恢复自动读型号
 
 - Apple Silicon（arm64）Mac，macOS 12+
 - 安卓 11+（无线调试功能），已实测三星 S24 Ultra（One UI）
-- 需另装 FUSE-T；手机端零 App
+- FUSE-T 已随 dmg 附带，首次运行按弹窗安装即可；手机端零 App
 
 ## 已知限制
 

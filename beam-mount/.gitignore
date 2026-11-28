@@ -1,0 +1,6 @@
+# 构建中间产物与可从官方重下的依赖包（SHA256 见 README / 发布说明）
+依赖/*.pkg
+构建/dmg-staging/
+发布/*.dmg
+__pycache__/
+*.pyc
