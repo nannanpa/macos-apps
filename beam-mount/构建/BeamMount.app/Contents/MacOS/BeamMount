@@ -1,0 +1,32 @@
+#!/bin/bash
+# BeamMount.app 启动入口 —— 双击后一键挂载手机到访达
+# LaunchServices 启动时 PATH 极干净，这里全部用绝对路径找内嵌工具。
+
+RES="$(cd "$(dirname "$0")/../Resources" && pwd)"
+BM="$RES/beammount"
+CONFIG_DIR="$HOME/Library/Application Support/BeamMount"
+LOG="$CONFIG_DIR/last-gui.log"
+mkdir -p "$CONFIG_DIR" 2>/dev/null
+
+# 读自定义卷名（若有），用于成功提示
+VOL_CONF="$CONFIG_DIR/volname.conf"
+if [ -f "$VOL_CONF" ]; then
+  VN="$(tr -d '\n\r' < "$VOL_CONF")"
+else
+  VN="$( "$RES/adb" shell getprop ro.product.model 2>/dev/null | tr -d '\r\n' )"
+fi
+[ -z "$VN" ] && VN="Android"
+
+# 执行一键挂载，输出存日志
+"$BM" gui > "$LOG" 2>&1
+RC=$?
+
+# 系统弹窗反馈（双击场景没有终端，必须给可见结果）
+if [ $RC -eq 0 ]; then
+  /usr/bin/osascript -e "display notification \"手机已挂载到访达，卷名：${VN}\" with title \"BeamMount\" subtitle \"可直接拖放、拷贝文件\""
+else
+  ERR="$(tail -6 "$LOG" | tr '\n' ' ' | sed 's/  */ /g' | cut -c1-300)"
+  /usr/bin/osascript -e "display dialog \"挂载失败：${ERR}\" with title \"BeamMount\" buttons {\"好\"} default button 1 with icon caution"
+fi
+
+exit $RC

@@ -1,0 +1,74 @@
+# BeamMount
+
+macOS ↔ 安卓手机无线互传，并把手机存储挂成访达里的卷——**手机端不用装任何 App**。
+
+灵感来自一篇 Windows 软件文章（作者用 adb 无线调试连手机、再用 WinFSP 挂成盘符）。原作品依赖 Windows 组件，本项目是 macOS 上的重新实现：adb（Google 官方）＋ adbmount（Go 单文件）＋ FUSE-T（用户态文件系统，不需内核扩展、不需重启）。
+
+## 下载安装
+
+1. 打开 [Latest Release](https://github.com/nannanpa/macos-apps/releases/latest)，下载 `BeamMount-1.0.0-arm64.dmg`
+2. 打开 DMG，把 **BeamMount** 拖入 Applications 文件夹
+3. 首次打开：安装包未做公证（无签名），若系统提示"无法验证开发者"或"已损坏"，请 **右键点击应用 → 打开 → 打开**；若仍被拦，终端执行 `xattr -cr /Applications/BeamMount.app` 后重试
+4. 首次使用需安装 **FUSE-T**（访达挂载的必需组件，20 多 MB，不需重启）：从 [FUSE-T Releases](https://github.com/macos-fuse-t/fuse-t/releases) 下载 `fuse-t-macos-installer-*.pkg` 双击安装
+
+## 快速上手
+
+**第 1 次 · 手机开调试**（三星 S24 Ultra 为例）
+- 设置 → 关于手机 → 连点「版本号」7 次，解锁开发者选项
+- 开发者选项 → 打开 **USB 调试** 和 **无线调试**
+- 手机与 Mac 连同一个 Wi-Fi（不能是开了客户端隔离的访客网），手机保持亮屏
+
+**第 1 次 · 配对**
+- 打开 BeamMount.app，在弹窗引导下输入配对地址和配对码；或终端执行 `beammount pair`
+- 手机进「无线调试 → 使用配对码配对设备」，屏幕上有 IP:端口 和 6 位配对码
+- 注意：**配对端口 ≠ 连接端口**。配对成功后，回到「无线调试」主页面，看「IP 地址和端口」那一栏
+
+**每次连接**
+- 双击 BeamMount.app 即可：自动连手机 → 挂载到访达 → 打开窗口
+- 若手机无线调试端口每次开关会变，需先在终端跑一次 `beammount connect 手机IP:新端口`，之后双击 app 会记住地址
+
+**传文件**
+- 图形方式：访达侧边栏出现手机卷（默认名是型号如 `SM-S9280`），像 U 盘一样拖放、复制、删除
+- 命令行方式：`beammount pull /sdcard/DCIM/Camera ~/Pictures/照片`、`beammount push ~/Desktop/文件.pdf /sdcard/Download/`
+
+## 命令行（app 内已内置，终端可直接用）
+
+```
+beammount pair                      首次配对
+beammount connect [IP:端口]         连接手机（不带参数用上次地址）
+beammount status                    查看连接状态
+beammount ls [手机路径]             列出手机目录
+beammount pull <手机路径> [本地]    手机 → Mac
+beammount push <本地> <手机路径>    Mac → 手机
+beammount gui [--ro]                一键挂载到访达（--ro 只读）
+beammount volname [名字|--auto]     查看/设置卷名；不设则自动读型号
+beammount disconnect                断开并卸载
+```
+
+终端版已链接到 `~/.local/bin/beammount`。dmg 内 app 自带 adb/adbmount，不依赖系统 PATH。
+
+## 卷名
+
+默认自动读取手机型号（`adb shell getprop ro.product.model`，如 `SM-S9280`）——安卓系统不存"S24 Ultra"这类市场名，只存型号代码。想换成好记的名字：
+
+```
+beammount volname "S24 Ultra"   # 记住，以后挂载都用这个
+beammount volname --auto        # 恢复自动读型号
+```
+
+## 系统要求
+
+- Apple Silicon（arm64）Mac，macOS 12+
+- 安卓 11+（无线调试功能），已实测三星 S24 Ultra（One UI）
+- 需另装 FUSE-T；手机端零 App
+
+## 已知限制
+
+- 安装包无签名、未公证：首次打开需按上面第 3 步操作。要双击即开不弹警告，需 Apple Developer ID 签名并公证（年费）
+- 访达挂载依赖 FUSE-T：app 检测到未装会弹窗提示，装上后不用重启、重开 app 即可
+- 安卓不存市场名，卷名默认只能是型号代码；可用 `volname` 自定义
+- Wi-Fi 下大批量传文件速度受无线环境影响；对速度敏感可用 `adb tcpip` 走 5 GHz Wi-Fi
+
+## 作者与许可
+
+MA Bin (nannanpa) · [MIT License](../LICENSE)
