@@ -8,6 +8,57 @@ CONFIG_DIR="$HOME/Library/Application Support/BeamMount"
 LOG="$CONFIG_DIR/last-gui.log"
 mkdir -p "$CONFIG_DIR" 2>/dev/null
 
+fuse_installed() {
+  [ -e /usr/local/lib/libfuse-t.dylib ] && return 0
+  pkgutil --pkgs 2>/dev/null | grep -qi 'fuse-t' && return 0
+  return 1
+}
+
+# 未装 FUSE-T：弹步骤化引导（不假设用户懂 sudo，图形安装为主、命令行为备选）
+if ! fuse_installed; then
+  PKG="$RES/FUSE-T-Installer.pkg"
+  HAS_PKG=no
+  [ -f "$PKG" ] && HAS_PKG=yes
+
+  if [ "$HAS_PKG" = yes ]; then
+    MSG="BeamMount 需要 FUSE-T 才能把手机挂进访达。安装包已随本 app 附上，照两步做即可：
+
+① 点下面的「安装 FUSE-T」——会打开系统安装器，一路点「继续」「安装」。
+   中途要求输入你的 Mac 开机密码（不是 Apple ID），输完按回车。
+   注意：输密码时屏幕不显示任何字符，这是正常的，不是卡住。
+② 装完不用重启。回到这里再双击一次 BeamMount 就行。
+
+你不需要会敲 sudo——图形安装器自己会向你要开机密码。
+只有安装器打不开时，才需要打开「终端」粘贴这条命令：
+sudo installer -pkg /Applications/BeamMount.app/Contents/Resources/FUSE-T-Installer.pkg -target /
+（sudo 就是申请管理员权限；回车后输 Mac 开机密码，屏幕不显示字符是正常的。）
+
+如果安装器打不开：在「访达 → 应用程序」里找到 BeamMount，右键→显示包内容，
+进 Contents/Resources，双击 FUSE-T-Installer.pkg。"
+    BTN='安装 FUSE-T'
+  else
+    MSG="BeamMount 需要 FUSE-T 才能把手机挂进访达。本 app 没有内嵌安装包（旧版 dmg），请：
+
+① 打开这个网址下载：https://github.com/macos-fuse-t/fuse-t/releases
+   下 fuse-t-macos-installer-1.2.9.pkg，双击安装，一路「继续」。
+② 中途要求输入你的 Mac 开机密码（不是 Apple ID），输完回车。
+   输密码时屏幕不显示字符是正常的，不是卡住。
+③ 装完不用重启，再双击 BeamMount。"
+    BTN='打开下载页'
+  fi
+
+  CHOICE="$(/usr/bin/osascript -e "display dialog \"$MSG\" with title \"BeamMount 需要先安装 FUSE-T\" buttons {\"${BTN}\", \"退出\"} default button 1 with icon caution" -e 'button returned of result' 2>/dev/null)"
+
+  if [ "$CHOICE" = "$BTN" ]; then
+    if [ "$HAS_PKG" = yes ]; then
+      /usr/bin/open "$PKG"
+    else
+      /usr/bin/open "https://github.com/macos-fuse-t/fuse-t/releases"
+    fi
+  fi
+  exit 2
+fi
+
 # 读自定义卷名（若有），用于成功提示
 VOL_CONF="$CONFIG_DIR/volname.conf"
 if [ -f "$VOL_CONF" ]; then
