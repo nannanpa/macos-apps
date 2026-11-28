@@ -1,0 +1,337 @@
+#!/bin/bash
+# BeamMount - macOS 与安卓手机无线互传 / 访达挂载（adb + adbmount + FUSE-T）
+# 用法：beammount <命令> [参数]
+# 工具查找：优先脚本同目录（app 内 Resources），其次开发目录，最后 PATH
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# 查找 adb：app 内 → 开发目录 → PATH
+if [ -x "$SCRIPT_DIR/adb" ]; then
+  ADB="$SCRIPT_DIR/adb"
+elif [ -x "$SCRIPT_DIR/platform-tools/adb" ]; then
+  ADB="$SCRIPT_DIR/platform-tools/adb"
+elif [ -x "$HOME/.local/share/phonelink/platform-tools/adb" ]; then
+  ADB="$HOME/.local/share/phonelink/platform-tools/adb"
+else
+  ADB="$(command -v adb)"
+fi
+
+# 查找 adbmount：app 内 → 开发目录 → PATH
+if [ -x "$SCRIPT_DIR/adbmount" ]; then
+  ADBMOUNT="$SCRIPT_DIR/adbmount"
+elif [ -x "$SCRIPT_DIR/bin/adbmount" ]; then
+  ADBMOUNT="$SCRIPT_DIR/bin/adbmount"
+elif [ -x "$HOME/.local/share/phonelink/bin/adbmount" ]; then
+  ADBMOUNT="$HOME/.local/share/phonelink/bin/adbmount"
+else
+  ADBMOUNT="$(command -v adbmount)"
+fi
+
+# 用户配置：与工具解耦，放 Application Support
+CONFIG_DIR="$HOME/Library/Application Support/BeamMount"
+mkdir -p "$CONFIG_DIR" 2>/dev/null
+CONF="$CONFIG_DIR/device.conf"
+VOLNAME_CONF="$CONFIG_DIR/volname.conf"
+MNT="$HOME/mnt/android"
+
+# 迁移旧地址（开发态曾存在 ~/.local/share/phonelink/device.conf）
+OLD_CONF="$HOME/.local/share/phonelink/device.conf"
+if [ ! -f "$CONF" ] && [ -f "$OLD_CONF" ]; then
+  cp "$OLD_CONF" "$CONF" 2>/dev/null
+fi
+
+# 颜色（终端支持时）
+if [ -t 1 ]; then
+  GRN='\033[0;32m'; RED='\033[0;31m'; YEL='\033[1;33m'; BLU='\033[0;34m'; NC='\033[0m'
+else
+  GRN=''; RED=''; YEL=''; BLU=''; NC=''
+fi
+
+ok()   { printf "${GRN}✓ %s${NC}\n" "$1"; }
+err()  { printf "${RED}✗ %s${NC}\n" "$1" >&2; }
+info() { printf "${BLU}→ %s${NC}\n" "$1"; }
+warn() { printf "${YEL}! %s${NC}\n" "$1"; }
+
+need_adb() {
+  [ -n "$ADB" ] && [ -x "$ADB" ] || { err "adb 不存在：$ADB"; exit 1; }
+}
+need_adbmount() {
+  [ -n "$ADBMOUNT" ] && [ -x "$ADBMOUNT" ] || { err "adbmount 不存在：$ADBMOUNT"; exit 1; }
+}
+
+saved_addr() {
+  [ -f "$CONF" ] && cat "$CONF" | tr -d '\n\r'
+}
+
+check_conn() {
+  local state
+  state="$("$ADB" get-state 2>/dev/null)"
+  if [ "$state" = "device" ]; then
+    return 0
+  elif [ "$state" = "unauthorized" ]; then
+    err "手机未授权：请在手机上点「允许 USB 调试」"
+    return 1
+  else
+    err "未连接。先运行：beammount connect"
+    return 1
+  fi
+}
+
+# 当前生效的卷名：自定义 > 手机型号 > Android
+effective_volname() {
+  if [ -f "$VOLNAME_CONF" ]; then
+    local v; v="$(tr -d '\n\r' < "$VOLNAME_CONF")"
+    [ -n "$v" ] && { printf '%s' "$v"; return; }
+  fi
+  if [ -n "$ADB" ] && [ -x "$ADB" ]; then
+    local m
+    m="$("$ADB" shell getprop ro.product.model 2>/dev/null | tr -d '\r\n')"
+    [ -n "$m" ] && { printf '%s' "$m"; return; }
+  fi
+  printf 'Android'
+}
+
+cmd_pair() {
+  need_adb
+  echo ""
+  info "手机端操作：设置 → 开发者选项 → 无线调试 → 使用配对码配对设备"
+  info "页面上会显示：IP 地址:端口  和  6 位配对码"
+  echo ""
+  read -r -p "请输入配对地址（如 192.168.1.100:37215）: " PAIR_ADDR
+  [ -z "$PAIR_ADDR" ] && { err "地址不能为空"; exit 1; }
+  read -r -p "请输入 6 位配对码: " PAIR_CODE
+  [ -z "$PAIR_CODE" ] && { err "配对码不能为空"; exit 1; }
+
+  "$ADB" kill-server >/dev/null 2>&1
+  "$ADB" start-server >/dev/null 2>&1
+  info "正在配对 $PAIR_ADDR ..."
+  local log
+  log="$("$ADB" pair "$PAIR_ADDR" "$PAIR_CODE" 2>&1)"
+  echo "$log"
+  if echo "$log" | grep -qi "Successfully paired\|成功配对"; then
+    ok "配对成功！配对信息已保存，以后不用再配对。"
+    echo ""
+    warn "注意：配对端口 ≠ 连接端口。回到手机「无线调试」主页面"
+    warn "看「IP 地址和端口」那一栏（通常另一个端口），再执行："
+    echo "    beammount connect 手机IP:连接端口"
+  else
+    err "配对失败。常见原因：地址填了配对页的端口但手机已熄屏 / 配对码过期 / 不在同一 Wi-Fi。"
+  fi
+}
+
+cmd_connect() {
+  need_adb
+  local addr="$1"
+  if [ -z "$addr" ]; then
+    addr="$(saved_addr)"
+    if [ -n "$addr" ]; then
+      info "使用上次保存的地址：$addr"
+    else
+      err "没给地址，也没有保存记录。"
+      echo "用法：beammount connect 192.168.1.100:5555"
+      exit 1
+    fi
+  fi
+
+  "$ADB" start-server >/dev/null 2>&1
+  info "连接 $addr ..."
+  local out
+  out="$("$ADB" connect "$addr" 2>&1)"
+  echo "$out"
+  if echo "$out" | grep -qi "connected to"; then
+    printf '%s' "$addr" > "$CONF"
+    ok "已连接并记住地址。以后直接 beammount connect 即可。"
+    "$ADB" devices -l
+  else
+    err "连接失败。检查：手机是否亮屏、无线调试是否开着、端口是否是「连接端口」而非「配对端口」。"
+  fi
+}
+
+cmd_status() {
+  need_adb
+  info "设备列表："
+  "$ADB" devices -l
+  echo ""
+  if check_conn 2>/dev/null; then
+    ok "已连接，可以传文件。"
+    echo ""
+    info "手机存储根目录：/sdcard"
+    info "常用目录：/sdcard/DCIM/Camera（照片）、/sdcard/Download（下载）"
+  fi
+}
+
+cmd_ls() {
+  need_adb
+  check_conn || exit 1
+  local path="${1:-/sdcard}"
+  "$ADB" shell "ls -la '$path'" 2>&1
+}
+
+cmd_pull() {
+  need_adb
+  check_conn || exit 1
+  local remote="$1" local_path="$2"
+  if [ -z "$remote" ]; then
+    err "用法：beammount pull /sdcard/DCIM/Camera ~/Pictures/手机照片"
+    exit 1
+  fi
+  if [ -z "$local_path" ]; then
+    local_path="./$(basename "$remote")"
+    info "未指定本地路径，保存到：$local_path"
+  fi
+  # adb pull 把结尾带 / 的路径当目录：目录本身必须先存在，只建父级不够
+  case "$local_path" in
+    */)  mkdir -p "$local_path" ;;
+    *)   if [ -d "$local_path" ]; then
+           mkdir -p "$local_path"
+         else
+           mkdir -p "$(dirname "$local_path")"
+         fi ;;
+  esac
+  info "拉取 $remote → $local_path"
+  "$ADB" pull "$remote" "$local_path" && ok "拉取完成"
+}
+
+cmd_push() {
+  need_adb
+  check_conn || exit 1
+  local local_path="$1" remote="$2"
+  if [ -z "$local_path" ] || [ -z "$remote" ]; then
+    err "用法：beammount push ~/Desktop/文件.pdf /sdcard/Download/"
+    exit 1
+  fi
+  [ -e "$local_path" ] || { err "本地文件不存在：$local_path"; exit 1; }
+  info "推送 $local_path → $remote"
+  "$ADB" push "$local_path" "$remote" && ok "推送完成"
+}
+
+cmd_disconnect() {
+  need_adb
+  "$ADBMOUNT" down >/dev/null 2>&1 || true
+  "$ADB" disconnect 2>&1
+  ok "已断开并卸载"
+}
+
+cmd_wifi() {
+  need_adb
+  echo ""
+  info "想用 Wi-Fi 传，只需手机开「无线调试」，本脚本走 adb 原生无线通道。"
+  info "若手机暂时只能 USB 连接，可先用 USB 线连一次，执行下面命令切到无线："
+  echo "    adb tcpip 5555"
+  echo "    然后拔线，再 beammount connect 手机IP:5555"
+  echo ""
+  info "查手机 IP：设置 → Wi-Fi → 点当前网络 → IP 地址"
+}
+
+cmd_volname() {
+  need_adb
+  local arg="$1"
+  if [ -z "$arg" ]; then
+    info "当前卷名：$(effective_volname)"
+    echo ""
+    echo "  设置自定义卷名：beammount volname \"S24 Ultra\""
+    echo "  恢复自动读型号：beammount volname --auto"
+    return
+  fi
+  if [ "$arg" = "--auto" ]; then
+    rm -f "$VOLNAME_CONF"
+    ok "已恢复自动读取手机型号：$(effective_volname)"
+    return
+  fi
+  printf '%s' "$arg" > "$VOLNAME_CONF"
+  ok "卷名已记住：${arg}（下次挂载生效）"
+}
+
+# 一键：确保连接 → 卸载旧卷 → 带卷名挂载 → 打开访达
+cmd_gui() {
+  need_adb
+  need_adbmount
+
+  # FUSE-T 检测
+  if [ ! -e /usr/local/lib/libfuse-t.dylib ] && ! pkgutil --pkgs 2>/dev/null | grep -qi 'fuse-t'; then
+    err "未安装 FUSE-T——访达挂载必须要它。"
+    echo "  安装包：https://github.com/macos-fuse-t/fuse-t/releases"
+    echo "  装完重跑本命令即可，无需重启。"
+    exit 1
+  fi
+
+  # 连接：已连则跳过，否则用保存地址自动连
+  if ! "$ADB" get-state 2>/dev/null | grep -q '^device$'; then
+    local addr; addr="$(saved_addr)"
+    if [ -n "$addr" ]; then
+      info "自动连接 $addr ..."
+      "$ADB" start-server >/dev/null 2>&1
+      "$ADB" connect "$addr" >/dev/null 2>&1
+    fi
+  fi
+  if ! "$ADB" get-state 2>/dev/null | grep -q '^device$'; then
+    err "手机未连接。先在终端跑：beammount connect 手机IP:端口"
+    echo "  （S24 Ultra 无线调试端口每次开关会变，需到无线调试主页重新看一眼）"
+    exit 1
+  fi
+
+  local vn; vn="$(effective_volname)"
+  local ro_flag=""
+  [ "$1" = "--ro" ] && ro_flag="-ro"
+
+  info "挂载中，卷名：${vn}${ro_flag:+（只读）}"
+  "$ADBMOUNT" down >/dev/null 2>&1 || true
+  ( "$ADBMOUNT" serve -root /sdcard -mount "$MNT" -volname "$vn" -adb "$ADB" $ro_flag \
+      >"$CONFIG_DIR/serve.log" 2>&1 & )
+  sleep 3
+  if mount | grep -q "on $MNT"; then
+    ok "已挂载到 ${MNT}（卷名：${vn}）"
+    open "$MNT"
+  else
+    err "挂载失败，日志：$CONFIG_DIR/serve.log"
+    tail -12 "$CONFIG_DIR/serve.log"
+    exit 1
+  fi
+}
+
+usage() {
+  cat <<'EOF'
+BeamMount - macOS ↔ 安卓手机无线互传 / 访达挂载
+
+用法：beammount <命令> [参数]
+
+连接类：
+  pair                          首次配对（手机开无线调试，输入配对地址+配对码）
+  connect [IP:端口]             连接手机（不带参数则用上次保存的地址）
+  disconnect                    断开并卸载
+  status                        查看连接状态
+  wifi                          无线连接说明与切换方法
+
+传文件：
+  ls [手机路径]                 列出手机目录（默认 /sdcard）
+  pull <手机路径> [本地路径]    从手机拉文件到 Mac
+  push <本地路径> <手机路径>    从 Mac 推文件到手机
+
+访达挂载（需先装 FUSE-T）：
+  gui [--ro]                    一键：连接 → 挂载到访达 → 打开窗口（--ro 只读）
+  volname [名字|--auto]         查看/设置卷名；不设则自动读手机型号
+
+典型流程：
+  1) beammount pair              # 仅首次
+  2) beammount connect 192.168.x.x:端口
+  3) beammount gui               # 访达里像 U 盘一样操作
+     beammount volname "S24 Ultra"   # 自定义卷名（记住，一次即可）
+
+手机端前置：设置 → 开发者选项 → USB 调试 + 无线调试 打开。
+EOF
+}
+
+case "$1" in
+  pair)       cmd_pair ;;
+  connect)    shift; cmd_connect "$@" ;;
+  disconnect) cmd_disconnect ;;
+  status)     cmd_status ;;
+  ls)         shift; cmd_ls "$@" ;;
+  pull)       shift; cmd_pull "$@" ;;
+  push)       shift; cmd_push "$@" ;;
+  wifi)       cmd_wifi ;;
+  volname)    shift; cmd_volname "$@" ;;
+  gui)        shift; cmd_gui "$@" ;;
+  ""|-h|--help|help) usage ;;
+  *) err "未知命令：$1"; echo; usage; exit 1 ;;
+esac
