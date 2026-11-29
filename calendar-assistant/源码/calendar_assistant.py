@@ -345,10 +345,22 @@ def run_gui():
         else:  # 兜底：包内没带帮助页时打开在线版
             webbrowser.open(readme_url)
 
-    # 菜单栏顺序 = 注册顺序（本机实测 name="help" 并未固定到最右）：
-    # 先注册「作息对照」，再注册「帮助」，显示才是「作息对照 → 帮助」。
-    # 注意 open_periods_dialog 定义在下方，此处用 lambda 延迟引用避免 NameError。
+    # 应用菜单（name="apple"）：自管「关于」项，顶掉 Tk 默认的英文 "About 行程助手"。
+    # 内部名必须为 "apple"，且要先于其他 cascade 注册，自定义项才会排在系统项之前。
+    def _show_about() -> None:
+        messagebox.showinfo(
+            "行程助手",
+            "行程助手 TripAssistant\n"
+            "版本 1.2.0\n\n"
+            "© 2026 MA Bin (nannanpa)\n"
+            "官方页面 github.com/nannanpa/macos-apps/tree/main/calendar-assistant",
+        )
     menubar = tk.Menu(root)
+    # 应用菜单（name="apple"）：自管「关于」项，顶掉 Tk 默认的英文 "About 行程助手"。
+    # 内部名必须为 "apple"，且要先于其他 cascade 注册，自定义项才会排在系统项之前。
+    apple_menu = tk.Menu(menubar, name="apple", tearoff=0)
+    apple_menu.add_command(label="关于 行程助手", command=_show_about)
+    menubar.add_cascade(menu=apple_menu)
     setmenu = tk.Menu(menubar, tearoff=0)
     setmenu.add_command(label="作息对照表…", command=lambda: open_periods_dialog())
     menubar.add_cascade(label="作息对照", menu=setmenu)
