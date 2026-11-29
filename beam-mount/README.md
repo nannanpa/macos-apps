@@ -6,7 +6,7 @@
 
 名字由来：「非空挂」读音即「飞空挂」——飞（Beam 飞射）+ 空（隔空无线）+ 挂（Mount 挂载成卷）；「非空」也是程序员的老朋友（判空、NOT NULL），同时明说这盘不空。
 
-灵感来自一篇 Windows 软件文章（作者用 adb 无线调试连手机、再用 WinFSP 挂成盘符）。原作品依赖 Windows 组件，本项目是 macOS 上的重新实现：adb（Google 官方）＋ adbmount（Go 单文件）＋ FUSE-T（用户态文件系统，不需内核扩展、不需重启）。
+灵感来自一篇 D 版帖子（4Day4Year · Discovery 版，《手搓App第二弹：电脑和安卓手机无线互传文件》）：作者用 adb 无线调试连手机、再用 WinFSP 挂成盘符。原作品是 Windows 侧的实现，依赖 Windows 组件，本项目是 macOS 上的重新实现：adb（Google 官方）＋ adbmount（Go 单文件）＋ FUSE-T（用户态文件系统，不需内核扩展、不需重启）。
 
 ## 下载安装
 
