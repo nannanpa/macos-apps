@@ -24,19 +24,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         refresh()
     }
 
-    // 一束斜光 + 圆盘（template：只画 alpha，明暗菜单栏自动适配）
+    // 与 app 图标同款：手机机身 + 顶部信号波（template：只画 alpha，明暗菜单栏自动适配）
     func beamIcon() -> NSImage {
         let s = CGFloat(18)
         let img = NSImage(size: NSSize(width: s, height: s), flipped: false) { rect in
-            NSColor.black.setStroke(); NSColor.black.setFill()
-            // 圆盘（右下）
-            let disk = NSBezierPath(ovalIn: NSRect(x: 8.5, y: 2, width: 8, height: 8))
-            disk.lineWidth = 1.6; disk.stroke()
-            // 斜光束（左上射向圆盘）
-            let beam = NSBezierPath()
-            beam.move(to: NSPoint(x: 2, y: 16))
-            beam.line(to: NSPoint(x: 10, y: 9.5))
-            beam.lineWidth = 1.8; beam.lineCapStyle = .round; beam.stroke()
+            NSColor.black.setStroke()
+            // 手机机身（圆角矩形）
+            let phone = NSBezierPath(roundedRect: NSRect(x: 5.5, y: 1.5, width: 7, height: 11.5),
+                                     xRadius: 1.8, yRadius: 1.8)
+            phone.lineWidth = 1.5; phone.stroke()
+            // 顶部两道信号弧
+            for r in [2.2 as CGFloat, 4.6 as CGFloat] {
+                let arc = NSBezierPath()
+                arc.appendArc(withCenter: NSPoint(x: 9, y: 13.5), radius: r,
+                              startAngle: 40, endAngle: 140)
+                arc.lineWidth = 1.4; arc.lineCapStyle = .round; arc.stroke()
+            }
             return true
         }
         img.isTemplate = true
@@ -58,7 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         log.target = self
         m.addItem(log)
         m.addItem(.separator())
-        let about = NSMenuItem(title: "关于非空挂（BeamMount）", action: #selector(about), keyEquivalent: "")
+        let about = NSMenuItem(title: "关于 BeamMount", action: #selector(about), keyEquivalent: "")
         about.target = self
         m.addItem(about)
         let quit = NSMenuItem(title: "退出", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -72,7 +75,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let out = run("/sbin/mount", [])
         for line in out.split(separator: "\n") {
             if line.contains("on \(mnt) "), let r = line.range(of: "fuse-t:/") {
-                let after = line[line.index(after: r.lowerBound)...]   // "S24 Ultra on /Users/…"
+                let after = line[r.upperBound...]   // "S24 Ultra on /Users/…"（从匹配终点切，勿用 index(after:lowerBound)——那会只吃掉一个字符）
                 if let on = after.range(of: " on ") { return String(after[..<on.lowerBound]) }
             }
         }
@@ -127,10 +130,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.runModal()
     }
     @objc func about() {
-        let a = NSAlert()
-        a.messageText = "非空挂"
-        a.informativeText = "BeamMount v\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?")\n把安卓手机挂成访达里的一块盘，手机不装 App。"
-        a.runModal()
+        // 系统标准关于面板：图标/名称/版本自动取自 Info.plist，
+        // 标语与来源说明走 Credits.rtf（与行程助手同款风格）
+        NSApp.activate(ignoringOtherApps: true)
+        NSApp.orderFrontStandardAboutPanel(self)
     }
 
     func run(_ path: String, _ args: [String]) -> String {
