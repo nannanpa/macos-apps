@@ -28,11 +28,15 @@
 ## 从源码构建
 
 ```bash
-python3 -m venv .venv
-.venv/bin/pip install pyobjc-core pyobjc-framework-Cocoa pyobjc-framework-EventKit \
+# 直接装进现有 Python 3 即可（v1.2.1 打包即用此路）
+python3 -m pip install pyobjc-core pyobjc-framework-Cocoa pyobjc-framework-EventKit \
     pyobjc-framework-CoreLocation pyobjc-framework-MapKit PyInstaller
-.venv/bin/python -m PyInstaller --noconfirm 行程助手.spec
+python3 -m PyInstaller --noconfirm 行程助手.spec
 ```
+
+若不想把包装进全局 Python，可选用 venv 隔离（`python3 -m venv .venv` 后把上面两条命令换成 `.venv/bin/pip` / `.venv/bin/python`），非必需。
+
+> 打包提示：若构建中途报覆盖旧产物的错误，把 workpath/distpath/缓存指到全新目录重跑即可，如 `--workpath /tmp/build --distpath /tmp/dist` 与环境变量 `PYINSTALLER_CACHE_DIR=/tmp/pyicache`。
 
 产物在 `dist/行程助手.app`（arm64，ad-hoc 签名）。
 
