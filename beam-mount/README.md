@@ -10,7 +10,7 @@
 
 ## 下载安装
 
-1. 打开 [Latest Release](https://github.com/nannanpa/macos-apps/releases/latest)，下载 `BeamMount-1.2.0-arm64.dmg`（**已内含 FUSE-T 安装包**，不用再上网找依赖）
+1. 打开 [Latest Release](https://github.com/nannanpa/macos-apps/releases/latest)，下载 `BeamMount-1.2.1-arm64.dmg`（**已内含 FUSE-T 安装包**，不用再上网找依赖）
 2. 打开 DMG，把 **BeamMount** 拖入 Applications 文件夹
 3. 首次打开：安装包未做公证（无签名），若系统提示"无法验证开发者"或"已损坏"，请 **右键点击应用 → 打开 → 打开**；若仍被拦，终端执行 `xattr -cr /Applications/BeamMount.app` 后重试
 4. **首次运行**会弹窗提示安装 FUSE-T（访达挂载必需，20 多 MB）：点「安装 FUSE-T」→ 系统安装器一路「继续」「安装」→ 提示输入 **Mac 开机密码**（不是 Apple ID；输密码时屏幕不显示字符是正常的）→ 装完**不用重启**，再双击一次 BeamMount。
@@ -74,6 +74,12 @@ beammount volname --auto        # 恢复自动读型号
 - 手动 `disconnect` 时守护随挂载一起收掉，不留孤儿进程
 
 日志在 `~/Library/Application Support/BeamMount/watchdog.log`（守护启动/异常判定/推出结果三类记录）。理论最迟 2–4 分钟自动推出，这是有意保守的代价。
+
+## v1.2.1 变更
+
+- **关于页改系统原生面板**（与行程助手同款版式）：app 图标、版本、版权与官方页面（指向本项目子目录）自动呈现，标语走 Credits；菜单项简化为「关于 BeamMount」。
+- **修复菜单状态行**：挂载卷名解析切片错误导致显示 `use-t:/S24 Ultra`，现在正确显示「● S24 Ultra 已挂载」。
+- **菜单栏图标重绘**：与 app 图标同款的手机+信号波造型（template，自动适配明暗菜单栏）。
 
 ## v1.2.0 变更
 
