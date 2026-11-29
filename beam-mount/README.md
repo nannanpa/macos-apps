@@ -10,7 +10,7 @@
 
 ## 下载安装
 
-1. 打开 [Latest Release](https://github.com/nannanpa/macos-apps/releases/tag/v1.1.1-beammount)，下载 `BeamMount-1.1.1-arm64.dmg`（**已内含 FUSE-T 安装包**，不用再上网找依赖）
+1. 打开 [Latest Release](https://github.com/nannanpa/macos-apps/releases/latest)，下载 `BeamMount-1.2.0-arm64.dmg`（**已内含 FUSE-T 安装包**，不用再上网找依赖）
 2. 打开 DMG，把 **BeamMount** 拖入 Applications 文件夹
 3. 首次打开：安装包未做公证（无签名），若系统提示"无法验证开发者"或"已损坏"，请 **右键点击应用 → 打开 → 打开**；若仍被拦，终端执行 `xattr -cr /Applications/BeamMount.app` 后重试
 4. **首次运行**会弹窗提示安装 FUSE-T（访达挂载必需，20 多 MB）：点「安装 FUSE-T」→ 系统安装器一路「继续」「安装」→ 提示输入 **Mac 开机密码**（不是 Apple ID；输密码时屏幕不显示字符是正常的）→ 装完**不用重启**，再双击一次 BeamMount。
@@ -31,8 +31,9 @@
 - 注意：**配对端口 ≠ 连接端口**。配对成功后，回到「无线调试」主页面，看「IP 地址和端口」那一栏
 
 **每次连接**
-- 双击 BeamMount.app 即可：自动连手机 → 挂载到访达 → 打开窗口
-- 若手机无线调试端口每次开关会变，需先在终端跑一次 `beammount connect 手机IP:新端口`，之后双击 app 会记住地址
+- 双击**非空挂**（BeamMount.app）：菜单栏出现一束斜光+圆盘的小图标，点它 → 状态行显示实时状态 → 点「挂载」即连手机挂载进访达；挂载后菜单变「推出」，一键安全移除
+- 若手机无线调试端口每次开关会变，需先在终端跑一次 `beammount connect 手机IP:新端口`，之后点「挂载」会记住地址
+- 菜单里还有「在访达中显示」「查看运行日志」；app 常驻菜单栏（不占 Dock），想退出点菜单最底部的「退出」
 
 **传文件**
 - 图形方式：访达侧边栏出现手机卷（默认名是型号如 `SM-S9280`），像 U 盘一样拖放、复制、删除
@@ -63,7 +64,7 @@ beammount volname "S24 Ultra"   # 记住，以后挂载都用这个
 beammount volname --auto        # 恢复自动读型号
 ```
 
-## 断开自动推出（v1.1.1 新增）
+## 断开自动推出（v1.1.1 起）
 
 手机走远、息屏断连或 Wi-Fi 切换后，挂载点若无人收尾会"挂死"——访达枚举到它就整个窗口转圈。v1.1.1 起 app **内建守护**自动处理：
 
@@ -73,6 +74,12 @@ beammount volname --auto        # 恢复自动读型号
 - 手动 `disconnect` 时守护随挂载一起收掉，不留孤儿进程
 
 日志在 `~/Library/Application Support/BeamMount/watchdog.log`（守护启动/异常判定/推出结果三类记录）。理论最迟 2–4 分钟自动推出，这是有意保守的代价。
+
+## v1.2.0 变更
+
+- **菜单栏形态**：app 从"双击跑一次"改为菜单栏常驻（状态栏图标一束斜光+圆盘；英文显示名 BeamMount，中文名**非空挂**）。挂载/推出/日志查看都在菜单里一键完成。
+- **修复多设备误判**：手机开着无线调试时，macOS 会经 mDNS 自动注册第二个 adb 设备，旧版会误报"手机未连接"、挂载进程也会报 "more than one device"。现在用 ANDROID_SERIAL 锁定直连设备，双设备下稳定挂载。
+- 中文名由「光挂」改判为「**非空挂**」（fēikōngguà＝飞空挂的谐音；「非空」兼是程序员判空术语的双关）。
 
 ## 系统要求
 
