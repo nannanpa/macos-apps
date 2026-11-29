@@ -63,12 +63,16 @@ saved_addr() {
   [ -f "$CONF" ] && cat "$CONF" | tr -d '\n\r'
 }
 
+# 多设备容错：mdns 自动注册会造成双 transport，get-state 无参时
+# 报 "more than one device" 误判离线；改为看 devices 列表任一在线
+any_device_online() {
+  "$ADB" devices 2>/dev/null | awk '$2=="device"{f=1} END{exit !f}'
+}
+
 check_conn() {
-  local state
-  state="$("$ADB" get-state 2>/dev/null)"
-  if [ "$state" = "device" ]; then
+  if any_device_online; then
     return 0
-  elif [ "$state" = "unauthorized" ]; then
+  elif "$ADB" devices 2>/dev/null | awk '$2=="unauthorized"{f=1} END{exit !f}'; then
     err "手机未授权：请在手机上点「允许 USB 调试」"
     return 1
   else
@@ -258,7 +262,7 @@ cmd_gui() {
   fi
 
   # 连接：已连则跳过，否则用保存地址自动连
-  if ! "$ADB" get-state 2>/dev/null | grep -q '^device$'; then
+  if ! any_device_online; then
     local addr; addr="$(saved_addr)"
     if [ -n "$addr" ]; then
       info "自动连接 $addr ..."
@@ -266,7 +270,7 @@ cmd_gui() {
       "$ADB" connect "$addr" >/dev/null 2>&1
     fi
   fi
-  if ! "$ADB" get-state 2>/dev/null | grep -q '^device$'; then
+  if ! any_device_online; then
     err "手机未连接。先在终端跑：beammount connect 手机IP:端口"
     echo "  （S24 Ultra 无线调试端口每次开关会变，需到无线调试主页重新看一眼）"
     exit 1
@@ -278,6 +282,16 @@ cmd_gui() {
 
   info "挂载中，卷名：${vn}${ro_flag:+（只读）}"
   "$ADBMOUNT" down >/dev/null 2>&1 || true
+
+  # 多 transport 防护：手机开无线调试时 adb 经 mdns 自动注册第二个设备，
+  # adbmount 内部 adb 调用遇双设备即报 "more than one device/emulator"。
+  # 注意不能 disconnect mdns 项：同一设备的 TLS transport 会被重置，
+  # 连坐杀死 serve（2026-11-29 实测）；且断后会被 mdns watcher 自动重注册。
+  # 处置：以 ANDROID_SERIAL 锁定直连设备，双设备下 adbmount 亦正常（实测）。
+  local serial
+  serial="$("$ADB" devices 2>/dev/null | awk '$2=="device" && $1 !~ /_adb-tls-connect\._tcp/ {print $1; exit}')"
+  [ -n "$serial" ] && export ANDROID_SERIAL="$serial"
+
   ( "$ADBMOUNT" serve -root /sdcard -mount "$MNT" -volname "$vn" -adb "$ADB" $ro_flag \
       >"$CONFIG_DIR/serve.log" 2>&1 & )
   sleep 3
