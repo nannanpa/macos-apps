@@ -4,7 +4,7 @@
 
 ## 下载安装
 
-1. 打开 [Latest Release](https://github.com/nannanpa/macos-apps/releases/tag/v1.2.0)，下载 `CalendarAssistant-x.x.x-arm64.dmg`
+1. 打开 [Latest Release](https://github.com/nannanpa/macos-apps/releases/tag/v1.2.0)，下载 `CalendarAssistant-1.2.0-arm64.dmg`
 2. 打开 DMG，把 **行程助手** 拖入 Applications 文件夹
 3. 首次打开：安装包未做公证（ad-hoc 签名），若系统提示"无法验证开发者"，请 **右键点击应用 → 打开 → 打开**，之后不再提示
 4. 首次写入日历时会弹出日历权限申请，点 **允许**
