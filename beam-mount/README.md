@@ -59,6 +59,17 @@ beammount volname "S24 Ultra"   # 记住，以后挂载都用这个
 beammount volname --auto        # 恢复自动读型号
 ```
 
+## 断开自动推出（v1.1.1 新增）
+
+手机走远、息屏断连或 Wi-Fi 切换后，挂载点若无人收尾会"挂死"——访达枚举到它就整个窗口转圈。v1.1.1 起 app **内建守护**自动处理：
+
+- 挂载成功后自动拉起守护进程，每 **60 秒**巡检一次
+- 探测挂载点是否响应（超时 **8 秒**）、手机是否在线；**连续 2 次**异常才动手——单次异常不动，防 Wi-Fi 抖动误断正在进行的传输
+- 触发后按 `adbmount down` → 等 2 秒 → `umount -f` 顺序推出，推出后访达立即恢复
+- 手动 `disconnect` 时守护随挂载一起收掉，不留孤儿进程
+
+日志在 `~/Library/Application Support/BeamMount/watchdog.log`（守护启动/异常判定/推出结果三类记录）。理论最迟 2–4 分钟自动推出，这是有意保守的代价。
+
 ## 系统要求
 
 - Apple Silicon（arm64）Mac，macOS 12+

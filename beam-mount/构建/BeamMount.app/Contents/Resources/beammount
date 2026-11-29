@@ -207,6 +207,8 @@ cmd_push() {
 
 cmd_disconnect() {
   need_adb
+  # 主动收掉守护，避免 down 卡住时留下孤儿进程
+  pkill -f "beammount __supervise" 2>/dev/null || true
   "$ADBMOUNT" down >/dev/null 2>&1 || true
   "$ADB" disconnect 2>&1
   ok "已断开并卸载"
@@ -281,12 +283,75 @@ cmd_gui() {
   sleep 3
   if mount | grep -q "on $MNT"; then
     ok "已挂载到 ${MNT}（卷名：${vn}）"
+    # 先收掉同一挂载点的旧守护，避免重复拉起叠加
+    pkill -f "beammount __supervise ${MNT}$" 2>/dev/null || true
+    ( "$0" __supervise "$MNT" >/dev/null 2>&1 & )
     open "$MNT"
   else
     err "挂载失败，日志：$CONFIG_DIR/serve.log"
     tail -12 "$CONFIG_DIR/serve.log"
     exit 1
   fi
+}
+
+# 隐藏子命令：挂载守护。由 cmd_gui 在 serve 拉起后启动，挂载消失或 serve 退出即自行撤离
+cmd_supervise() {
+  local mnt="$1"
+  local interval=60 probe_sec=8 max_strikes=2 strikes=0
+  local wdlog="$CONFIG_DIR/watchdog.log"
+
+  logline() { printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >>"$wdlog"; }
+
+  # 不依赖 timeout 命令（macOS 不保证有）：自己数 0.1 秒
+  probe_ok() {
+    ls "$1" >/dev/null 2>&1 &
+    local p=$! i=0
+    while kill -0 "$p" 2>/dev/null && [ "$i" -lt $((probe_sec * 10)) ]; do
+      sleep 0.1; i=$((i+1))
+    done
+    if kill -0 "$p" 2>/dev/null; then
+      kill -9 "$p" 2>/dev/null; wait "$p" 2>/dev/null; return 1
+    fi
+    wait "$p" 2>/dev/null; return $?
+  }
+
+  phone_up() {
+    "$ADB" devices 2>/dev/null | awk 'NR>1 && $2=="device" {f=1} END {exit(f?0:1)}'
+  }
+
+  logline "守护启动：${mnt}"
+  while :; do
+    sleep "$interval"
+
+    # 挂载没了：本次生命周期结束，守护撤离
+    mount | grep -q " on ${mnt} " || { logline "挂载已不存在，守护结束"; exit 0; }
+
+    bad=0
+    probe_ok "$mnt" || { bad=1; reason="挂载点无响应"; }
+    if [ "$bad" = "0" ] && ! phone_up; then bad=1; reason="手机已离线"; fi
+
+    if [ "$bad" = "0" ]; then
+      [ "$strikes" -gt 0 ] && logline "恢复正常，计数清零"
+      strikes=0
+      continue
+    fi
+
+    strikes=$((strikes+1))
+    logline "异常：${reason}（连续第 ${strikes}/${max_strikes} 次）"
+    [ "$strikes" -lt "$max_strikes" ] && continue
+
+    logline "触发自动推出"
+    "$ADBMOUNT" down >/dev/null 2>&1 || true
+    sleep 2
+    if mount | grep -q " on ${mnt} "; then umount -f "$mnt" 2>/dev/null; fi
+    sleep 1
+    if mount | grep -q " on ${mnt} "; then
+      logline "推出失败，需人工处理"
+    else
+      logline "推出完成"
+    fi
+    exit 0
+  done
 }
 
 usage() {
@@ -332,6 +397,7 @@ case "$1" in
   wifi)       cmd_wifi ;;
   volname)    shift; cmd_volname "$@" ;;
   gui)        shift; cmd_gui "$@" ;;
+  __supervise) shift; cmd_supervise "$@" ;;
   ""|-h|--help|help) usage ;;
   *) err "未知命令：$1"; echo; usage; exit 1 ;;
 esac
