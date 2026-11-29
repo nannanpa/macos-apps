@@ -350,7 +350,7 @@ def run_gui():
     def _show_about() -> None:
         messagebox.showinfo(
             "行程助手",
-            "行程助手 TripAssistant\n"
+            "行程助手 CalendarAssistant\n"
             "版本 1.2.0\n\n"
             "© 2026 MA Bin (nannanpa)\n"
             "官方页面 github.com/nannanpa/macos-apps/tree/main/calendar-assistant",
