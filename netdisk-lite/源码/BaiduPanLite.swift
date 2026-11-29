@@ -1309,8 +1309,8 @@ struct AboutView: View {
                     Text("项目")
                         .font(.system(size: 12)).foregroundColor(.secondary)
                         .frame(width: 44, alignment: .leading)
-                    Link("github.com/nannanpa/macos-apps",
-                         destination: URL(string: "https://github.com/nannanpa/macos-apps")!)
+                    Link("macos-apps / netdisk-lite",
+                         destination: URL(string: "https://github.com/nannanpa/macos-apps/tree/main/netdisk-lite")!)
                         .font(.system(size: 12))
                     Spacer(minLength: 0)
                 }
