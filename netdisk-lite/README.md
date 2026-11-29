@@ -22,7 +22,7 @@
 
 ## 下载安装
 
-1. 打开 [Latest Release](https://github.com/nannanpa/macos-apps/releases/latest)，下载 `网盘轻应用-1.6.1.dmg`
+1. 打开 [Latest Release](https://github.com/nannanpa/macos-apps/releases/tag/v1.6.1-netdisk)，下载 `NetdiskLite-1.6.1-arm64.dmg`
 2. 打开 DMG，把 **网盘轻应用** 拖入 Applications 文件夹
 3. 首次打开会被 Gatekeeper 拦（应用只有 ad-hoc 签名，没有开发者证书）：
    右键点应用 → **打开** → 再确认一次；或在「系统设置 → 隐私与安全性」里点「仍要打开」
@@ -113,7 +113,7 @@ xattr -cr 网盘轻应用.app && codesign --force --sign - 网盘轻应用.app
 ```bash
 mkdir -p /tmp/dmgstage && cp -R 网盘轻应用.app /tmp/dmgstage/
 ln -s /Applications /tmp/dmgstage/Applications
-hdiutil create -volname "网盘轻应用" -srcfolder /tmp/dmgstage -ov -format UDZO 网盘轻应用-1.6.1.dmg
+hdiutil create -volname "网盘轻应用" -srcfolder /tmp/dmgstage -ov -format UDZO NetdiskLite-1.6.1-arm64.dmg
 ```
 
 ## 实现要点
