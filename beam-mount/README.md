@@ -1,12 +1,16 @@
-# BeamMount
+# 非空挂 BeamMount
 
-macOS ↔ 安卓手机无线互传，并把手机存储挂成访达里的卷——**手机端不用装任何 App**。
+把安卓手机挂成访达里的一块盘，双向拖拽互传文件——**手机端不用装任何 App**。
+
+**为什么最该装的是三星用户**：vivo / OPPO / 小米都有官方的 Mac 互联方案，而三星的 DeX for Mac 已于 2022 年 1 月终止支持（Samsung Flow 从未支持 Mac，Quick Share 也没有 macOS 客户端）——Galaxy 用户在 macOS 上一直处于官方方案真空，非空挂补上这块。华为、小米等其他安卓机型同样适用。
+
+名字由来：「非空挂」读音即「飞空挂」——飞（Beam 飞射）+ 空（隔空无线）+ 挂（Mount 挂载成卷）；「非空」也是程序员的老朋友（判空、NOT NULL），同时明说这盘不空。
 
 灵感来自一篇 Windows 软件文章（作者用 adb 无线调试连手机、再用 WinFSP 挂成盘符）。原作品依赖 Windows 组件，本项目是 macOS 上的重新实现：adb（Google 官方）＋ adbmount（Go 单文件）＋ FUSE-T（用户态文件系统，不需内核扩展、不需重启）。
 
 ## 下载安装
 
-1. 打开 [Latest Release](https://github.com/nannanpa/macos-apps/releases/latest)，下载 `BeamMount-1.1.0-arm64.dmg`（**已内含 FUSE-T 安装包**，不用再上网找依赖）
+1. 打开 [Latest Release](https://github.com/nannanpa/macos-apps/releases/latest)，下载 `BeamMount-1.1.1-arm64.dmg`（**已内含 FUSE-T 安装包**，不用再上网找依赖）
 2. 打开 DMG，把 **BeamMount** 拖入 Applications 文件夹
 3. 首次打开：安装包未做公证（无签名），若系统提示"无法验证开发者"或"已损坏"，请 **右键点击应用 → 打开 → 打开**；若仍被拦，终端执行 `xattr -cr /Applications/BeamMount.app` 后重试
 4. **首次运行**会弹窗提示安装 FUSE-T（访达挂载必需，20 多 MB）：点「安装 FUSE-T」→ 系统安装器一路「继续」「安装」→ 提示输入 **Mac 开机密码**（不是 Apple ID；输密码时屏幕不显示字符是正常的）→ 装完**不用重启**，再双击一次 BeamMount。
