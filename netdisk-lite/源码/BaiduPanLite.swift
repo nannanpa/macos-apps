@@ -171,12 +171,16 @@ final class AppModel: ObservableObject {
     @Published var loggedIn = false
     @Published var cookie = ""
     @Published var currentPath = "/"
+    /// 目录加载的请求序号：后台 ls 回来时若序号已过期就丢弃，防止连点目录后旧结果盖掉新结果
+    var loadSeq = 0
     @Published var items: [PanItem] = []
     /// 文件页多选：用名字作键而不是 UUID——列表每次刷新都会重建 PanItem，UUID 每次都变
     @Published var selectedNames: Set<String> = []
     /// 下载队列：内核本身单线程，串行一项一项下，队列解决的是"一次只能选一个"的手工成本
     @Published var downloadQueue: [DownloadJob] = []
     @Published var queueRunning = false
+    /// 内核实际落点（会多一层「账号ID_用户名」目录），从下载日志里解析出来给用户看
+    @Published var lastSavedPath = ""
     /// 取消请求（后台循环读，主线程写）
     let cancelFlag = CancelFlag()
     @Published var downloadLog = ""
@@ -413,9 +417,25 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// 加载目录。内核调用是同步阻塞的（实测 0.34 秒，弱网或多子目录时更久），
+    /// 放在主线程会把界面连同滚动一起冻住——所以丢后台跑，回来再更新。
+    /// loadSeq 防乱序：连点几个目录时先发的请求可能后回来，只认最后一次。
     func load(path: String) {
+        loadSeq += 1
+        let seq = loadSeq
         startBusy()
-        let out = PanCore.shared.run(["ls", path])
+        message = "正在加载…"
+        DispatchQueue.global(qos: .userInitiated).async {
+            let out = PanCore.shared.run(["ls", path])
+            DispatchQueue.main.async { [self] in
+                guard seq == loadSeq else { return }
+                applyLS(out, requested: path)
+            }
+        }
+    }
+
+    /// 解析 ls 结果并更新界面状态（已回到主线程）
+    private func applyLS(_ out: String, requested path: String) {
         // 内核出错时不显示空白列表，直接把错误摆出来（否则用户以为没文件）
         if let errLine = out.split(separator: "\n").first(where: { $0.contains("遇到错误") || $0.contains("请重新登录") }) {
             items = []
@@ -456,14 +476,22 @@ final class AppModel: ObservableObject {
 
     // MARK: - 多选与下载队列
 
-    /// 点文件夹是进入，点文件是切换选中（多选）
+    /// 单击 = 切换选中，文件夹也能选中（视觉与文件一致）。
+    /// 进入文件夹改为双击——之前单击就进去，多选时手滑点到文件夹会跳走，且把已选的都清空。
     func toggleSelect(_ item: PanItem) {
-        if item.isDir {
-            load(path: fullPath(item))
-            return
-        }
         if selectedNames.contains(item.name) { selectedNames.remove(item.name) }
         else { selectedNames.insert(item.name) }
+    }
+
+    /// 双击文件夹进入（双击文件无动作，避免误触）
+    func enter(_ item: PanItem) {
+        guard item.isDir else { return }
+        load(path: fullPath(item))
+    }
+
+    /// 文件数（选中集合里可能混着文件夹，计数与入队都只算文件）
+    var selectedFileCount: Int {
+        items.filter { !$0.isDir && selectedNames.contains($0.name) }.count
     }
 
     func selectAllFiles() {
@@ -485,71 +513,127 @@ final class AppModel: ObservableObject {
     func enqueueSelected() {
         let picked = selectedItems
         guard !picked.isEmpty else {
-            message = "请先点选文件（可多选；点文件夹是进入）"
+            message = selectedNames.isEmpty
+                ? "请先点选文件（可多选；双击文件夹进入）"
+                : "选中的是文件夹——双击进去，再选里面的文件"
             return
         }
-        let existing = Set(downloadQueue.map { $0.remotePath })
+        var existing = Set(downloadQueue.map { $0.remotePath })
         var added = 0
         for it in picked {
             let p = fullPath(it)
             if existing.contains(p) { continue }
             downloadQueue.append(DownloadJob(name: it.name, size: it.size, remotePath: p))
+            existing.insert(p)
             added += 1
         }
-        message = added > 0 ? "已排入 \(added) 项，队列共 \(downloadQueue.count) 项" : "这些文件已在队列中"
         selectedTab = 1
-        if !queueRunning { runQueue() }
+        if queueRunning {
+            // 正在下的这一项不会被打断；本轮跑完后会自动接着下（见 runQueue 结尾）
+            message = added > 0
+                ? "已排入 \(added) 项，当前这项下完后自动接着下（队列共 \(downloadQueue.count) 项）"
+                : "这些文件已在队列中，当前正在下载"
+        } else {
+            message = added > 0 ? "已排入 \(added) 项，队列共 \(downloadQueue.count) 项" : "这些文件已在队列中"
+            if added > 0 { runQueue() }
+        }
     }
 
-    /// 串行跑队列：内核本身单线程，一项接一项下
-    func runQueue() {
+    /// 串行跑队列：内核本身单线程，一项接一项下。
+    /// autoOnly=true 时只跑从未开始过的项——本轮跑完自动接续新排入的项时用它，
+    /// 否则失败项会被无限重试。
+    func runQueue(autoOnly: Bool = false) {
         guard !queueRunning else { return }
         let pendingIdx = downloadQueue.indices.filter {
-            downloadQueue[$0].status == 0 || downloadQueue[$0].status == 3
+            let st = downloadQueue[$0].status
+            return autoOnly ? st == 0 : (st == 0 || st == 3 || st == 4)
         }
-        guard !pendingIdx.isEmpty else { message = "队列里没有待下载项"; return }
+        guard !pendingIdx.isEmpty else {
+            if !autoOnly { message = "队列里没有待下载项" }
+            return
+        }
         // 先把路径快照出来：后台线程不碰 @Published 数组，避免边改边读
         let paths = pendingIdx.map { downloadQueue[$0].remotePath }
+        let total = pendingIdx.count
         cancelFlag.value = false
         queueRunning = true
-        downloadLog = ""
+        if !autoOnly {
+            downloadLog = ""
+            lastSavedPath = ""
+        }
         let saveDir = downloadDir
         DispatchQueue.global(qos: .userInitiated).async {
-            // 内核没有 --saveto（传了会被忽略），保存目录只能通过 config 设置
-            _ = PanCore.shared.run(["config", "set", "-savedir", saveDir])
-            var ok = 0, failed = 0
-            var stopped = false
+            // 用 --saveto 直接把目录交给这一次下载，文件就落在所选的目录里。
+            // 不能只靠 config set -savedir：那样内核会在目录下再套一层「账号ID_用户名」
+            // （多账号共用 savedir 的隔离设计），而且会改写全局配置文件。
+            var ok = 0, failed = 0, interrupted = 0
+            var userStopped = false
             for (seq, idx) in pendingIdx.enumerated() {
-                if self.cancelFlag.value { stopped = true; break }
+                if self.cancelFlag.value { userStopped = true; break }
                 let path = paths[seq]
+                let label = (path as NSString).lastPathComponent
                 DispatchQueue.main.async {
                     if idx < self.downloadQueue.count { self.downloadQueue[idx].status = 1 }
-                    self.message = "正在下载 \(seq + 1)/\(pendingIdx.count)：\((path as NSString).lastPathComponent)"
-                    self.downloadLog += "\n──── [\(seq + 1)/\(pendingIdx.count)] \(path) ────\n"
+                    self.message = "正在下载 \(seq + 1)/\(total)：\(label)"
+                    self.downloadLog += "\n──── [\(seq + 1)/\(total)] \(path) ────\n"
                 }
-                let result = PanCore.shared.runStream(["download", path]) { chunk in
+                // 参数顺序有讲究：--saveto 必须放在远端路径之前，Go 的 flag 解析
+                // 一旦碰到第一个位置参数就停止，写在后面会被当成文件名
+                let result = PanCore.shared.runStream(["download", "--saveto", saveDir, path]) { chunk in
                     DispatchQueue.main.async {
                         self.downloadLog += chunk
                         if self.downloadLog.count > 20000 {
                             self.downloadLog = String(self.downloadLog.suffix(20000))
                         }
+                        // 从日志抓实际落点：下之前打印「将会下载到路径: ...」，
+                        // 下完打印「保存位置: ...」，两个都认
+                        for key in ["将会下载到路径: ", "保存位置: "] {
+                            if let r = self.downloadLog.range(of: key, options: .backwards),
+                               let line = self.downloadLog[r.upperBound...].split(separator: "\n").first {
+                                let p = line.trimmingCharacters(in: .whitespaces)
+                                if !p.isEmpty { self.lastSavedPath = p; break }
+                            }
+                        }
                     }
                 }
+                // 点“停止”会 terminate 内核，退出码非 0——那不是失败，是用户叫停
+                let wasCancelled = self.cancelFlag.value
                 let bad = !result.contains("退出码: 0")
                 DispatchQueue.main.async {
                     if idx < self.downloadQueue.count {
-                        self.downloadQueue[idx].status = bad ? 3 : 2
+                        self.downloadQueue[idx].status = wasCancelled ? 4 : (bad ? 3 : 2)
                     }
                 }
+                if wasCancelled { interrupted += 1; userStopped = true; break }
                 if bad { failed += 1 } else { ok += 1 }
             }
-            let cancelled = stopped || self.cancelFlag.value
+            let cancelled = userStopped || self.cancelFlag.value
             DispatchQueue.main.async {
                 self.queueRunning = false
-                self.message = cancelled
-                    ? "已停止：本次完成 \(ok) 项、失败 \(failed) 项，其余仍在队列"
-                    : "队列完成：成功 \(ok) 项，失败 \(failed) 项"
                 self.cancelFlag.value = false
+                if cancelled {
+                    var s = "已停止：完成 \(ok) 项"
+                    if interrupted > 0 { s += "，1 项中断（点“开始 / 继续”可续下）" }
+                    if failed > 0 { s += "，失败 \(failed) 项" }
+                    self.message = s
+                } else {
+                    // 不跨轮累加计数（自动续跑会分轮、内核还会跳过已存在的文件，
+                    // 累加容易对不上）。直接数队列里各项的最终状态，与界面显示永远一致。
+                    let doneCount = self.downloadQueue.filter { $0.status == 2 }.count
+                    let failCount = self.downloadQueue.filter { $0.status == 3 }.count
+                    // 下载途中又点过“下载选中”，这里自动接着下，不用再手点
+                    let newlyAdded = self.downloadQueue.filter { $0.status == 0 }.count
+                    if newlyAdded > 0 {
+                        self.message = "本轮完成 \(ok) 项，接着下新排入的 \(newlyAdded) 项…"
+                        self.runQueue(autoOnly: true)
+                    } else {
+                        var s = "队列完成：成功 \(doneCount) 项"
+                        if failCount > 0 {
+                            s += "，失败 \(failCount) 项（可点“开始 / 继续”重试）"
+                        }
+                        self.message = s
+                    }
+                }
             }
         }
     }
@@ -655,7 +739,10 @@ final class AppModel: ObservableObject {
         let code = shareCode.trimmingCharacters(in: .whitespacesAndNewlines)
         let cmd = code.isEmpty ? "transfer \(url)" : "transfer \(url) \(code)"
         DispatchQueue.global(qos: .userInitiated).async {
-            let out = PanCore.shared.runInteractive(["cd \(dir)", cmd])
+            // 目录名可能带空格（比如从网页 panlite://?dir= 传进来的），
+            // 内核按空格切参数，所以这里必须给 cd 的路径加引号
+            let quotedDir = "\"" + dir.replacingOccurrences(of: "\"", with: "\\\"") + "\""
+            let out = PanCore.shared.runInteractive(["cd \(quotedDir)", cmd])
             let cleaned = out.split(separator: "\n")
                 .map(String.init)
                 .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("BaiduPCS-Go >") }
@@ -663,7 +750,17 @@ final class AppModel: ObservableObject {
                 .joined(separator: "\n")
             DispatchQueue.main.async {
                 self.transferLog = cleaned
-                self.message = "转存命令已执行，请查看结果"
+                // 原来不管成败都只说“已执行”，用户看不出密码错了还是链接过期了
+                if cleaned.contains("遇到错误") || cleaned.contains("错误代码") {
+                    let errLine = cleaned.split(separator: "\n")
+                        .first { $0.contains("遇到错误") || $0.contains("错误代码") }
+                        .map { $0.trimmingCharacters(in: .whitespaces) } ?? "转存出错"
+                    self.message = "转存失败：\(errLine.prefix(140))"
+                } else if cleaned.contains("成功") {
+                    self.message = "转存成功，可到“文件”页点“刷新”查看"
+                } else {
+                    self.message = "转存命令已执行，请查看下方输出"
+                }
                 self.stopBusy()
             }
         }
@@ -878,15 +975,17 @@ struct FilesView: View {
 
             // 动作行放在列表上方，避免按钮压在滚动的文件名上
             HStack(spacing: 10) {
-                Button("下载选中（\(m.selectedNames.count)）") { m.enqueueSelected() }
-                    .disabled(m.selectedNames.isEmpty)
+                Button("下载选中（\(m.selectedFileCount)）") { m.enqueueSelected() }
+                    .disabled(m.selectedFileCount == 0)
                 Button("全选文件") { m.selectAllFiles() }
                 if !m.selectedNames.isEmpty {
                     Button("清空选择") { m.clearSelection() }
                 }
                 Text(m.selectedNames.isEmpty
-                     ? "单击文件多选，单击文件夹进入"
-                     : "已选 \(m.selectedNames.count) 项，点“下载选中”排队")
+                     ? "单击选中（可多选），双击文件夹进入"
+                     : m.selectedFileCount > 0
+                        ? "已选 \(m.selectedFileCount) 个文件，点“下载选中”排队"
+                        : "选中的是文件夹，双击进入后再选文件")
                     .font(.caption).foregroundColor(.secondary).lineLimit(1)
                 Spacer()
             }
@@ -915,8 +1014,9 @@ struct FilesView: View {
             }
             .contentShape(Rectangle())
             .onTapGesture { m.toggleSelect(item) }
+            .simultaneousGesture(TapGesture(count: 2).onEnded { m.enter(item) })
             .listRowBackground(isSel(item) ? Color.accentColor.opacity(0.14) : Color.clear)
-            .help(item.isDir ? "单击进入文件夹" : "单击选中 / 取消，可多选后排队下载")
+            .help(item.isDir ? "单击选中 / 双击进入文件夹" : "单击选中 / 取消，可多选后排队下载")
         }
     }
 
@@ -947,7 +1047,8 @@ struct FilesView: View {
                     }
                     .contentShape(Rectangle())
                     .onTapGesture { m.toggleSelect(item) }
-                    .help("\(item.name)\n\(item.isDir ? "文件夹 · 单击进入" : item.size + " · 单击选中") · \(item.date)")
+                    .simultaneousGesture(TapGesture(count: 2).onEnded { m.enter(item) })
+                    .help("\(item.name)\n\(item.isDir ? "文件夹 · 单击选中 / 双击进入" : item.size + " · 单击选中") · \(item.date)")
                 }
             }
             .padding(.vertical, 4)
@@ -968,13 +1069,14 @@ struct FilesView: View {
         }
     }
 
+    /// 文件夹也可以选中（视觉与文件一致）；下载时只算文件，所以选了文件夹不会误下
     private func isSel(_ item: PanItem) -> Bool {
-        !item.isDir && m.selectedNames.contains(item.name)
+        m.selectedNames.contains(item.name)
     }
 
-    /// 勾选圈只给文件；文件夹用右箭头暗示"点一下就进去"
+    /// 未选中的文件夹用右箭头暗示「双击可进」
     private func selIcon(_ item: PanItem) -> String {
-        if item.isDir { return "chevron.right" }
+        if item.isDir { return isSel(item) ? "checkmark.circle.fill" : "chevron.right" }
         return isSel(item) ? "checkmark.circle.fill" : "circle"
     }
 }
@@ -1009,7 +1111,20 @@ struct DownloadView: View {
                     .font(.caption)
                     .disabled(m.downloadQueue.isEmpty || m.queueRunning)
             }
-            Text("在“文件”页可多选（单击文件即选中），点“下载选中”自动排队；内核串行逐项下载。")
+            // 把真实落点摆出来：--saveto 之后文件就在所选目录里，但下载文件夹时
+            // 内核仍会保留一层子目录结构，照着这行找最省事
+            if !m.lastSavedPath.isEmpty {
+                HStack(spacing: 6) {
+                    Text("上次落点").font(.caption).foregroundColor(.secondary)
+                    Text(m.lastSavedPath)
+                        .font(.system(size: 10, design: .monospaced))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
+                    Spacer()
+                }
+            }
+            Text("在“文件”页单击选中（可多选），点“下载选中”自动排队；下载中再选会自动接着下；内核串行逐项下载。")
                 .font(.caption).foregroundColor(.secondary)
             if m.downloadQueue.isEmpty {
                 Text("队列为空").foregroundColor(.secondary)
@@ -1040,11 +1155,21 @@ struct DownloadView: View {
                 }
                 .frame(minHeight: 60, maxHeight: 170)
             }
-            ScrollView {
-                Text(m.downloadLog.isEmpty ? "下载日志显示在这里" : m.downloadLog)
-                    .font(.system(size: 11, design: .monospaced))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .textSelection(.enabled)
+            // 日志随进度增长，但固定高度只有那么几行——不自动滚到底的话，
+            // 用户看到的永远是第一项的开头，会误以为卡住了
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(m.downloadLog.isEmpty ? "下载日志显示在这里" : m.downloadLog)
+                            .font(.system(size: 11, design: .monospaced))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .textSelection(.enabled)
+                        Color.clear.frame(height: 1).id("logEnd")
+                    }
+                }
+                .onChange(of: m.downloadLog) { _ in
+                    proxy.scrollTo("logEnd", anchor: .bottom)
+                }
             }
             Text(m.message).font(.caption).foregroundColor(.secondary)
         }
@@ -1056,6 +1181,7 @@ struct DownloadView: View {
         case 1: return "下载中"
         case 2: return "完成"
         case 3: return "失败"
+        case 4: return "已停止"
         default: return "等待"
         }
     }
@@ -1065,6 +1191,7 @@ struct DownloadView: View {
         case 1: return "arrow.down.circle"
         case 2: return "checkmark.circle.fill"
         case 3: return "exclamationmark.circle.fill"
+        case 4: return "pause.circle.fill"
         default: return "clock"
         }
     }
@@ -1074,6 +1201,7 @@ struct DownloadView: View {
         case 1: return .accentColor
         case 2: return .green
         case 3: return .red
+        case 4: return .orange
         default: return .secondary
         }
     }
@@ -1479,9 +1607,18 @@ struct BaiduPanLiteApp: App {
     @NSApplicationDelegateAdaptor(MenuCleaner.self) var menuCleaner
     @StateObject private var model = AppModel()
 
+    init() {
+#if SMOKE
+        // 冒烟测试入口：从 init 触发，不依赖窗口是否建出来（SmokeDriver 在 测试/SmokeTest.swift）
+        SmokeDriver.schedule(model: _model.wrappedValue)
+#endif
+    }
+
     var body: some Scene {
         // 功能入口全部在窗口内（登录/文件/下载/转存/上传 + 刷新/上级）。
         // 不加 .commands：那会让 SwiftUI 更积极地重建菜单，反而闪得更厉害。
-        WindowGroup { ContentView().environmentObject(model) }
+        WindowGroup {
+            ContentView().environmentObject(model)
+        }
     }
 }
