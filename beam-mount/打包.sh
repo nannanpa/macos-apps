@@ -4,7 +4,7 @@ set -e
 HERE="$(cd "$(dirname "$0")" && pwd)"
 APP="$HERE/构建/BeamMount.app"
 STAGE="$HERE/构建/dmg-staging"
-DMG="$HERE/发布/BeamMount-1.1.0-arm64.dmg"
+DMG="$HERE/发布/BeamMount-1.1.1-arm64.dmg"
 
 [ -d "$APP" ] || { echo "找不到 $APP"; exit 1; }
 PKG_SRC="$HERE/依赖/fuse-t-macos-installer-1.2.9.pkg"
