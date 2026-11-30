@@ -348,60 +348,9 @@ def run_gui():
     # 应用菜单（name="apple"）：自管「关于」项，顶掉 Tk 默认的英文 "About 行程助手"。
     # 内部名必须为 "apple"，且要先于其他 cascade 注册，自定义项才会排在系统项之前。
     def _show_about() -> None:
-        """自定义关于窗（对齐网盘轻应用被认可的版式）：图标+名称+副题+版本+键值行，随深浅色主题。"""
-        w = tk.Toplevel(root)
-        w.title("关于 行程助手")
-        w.resizable(False, False)
-        w.configure(bg=THEME["CARD"])
-        w.transient(root)
-
-        # 简画日历图标（Tk 读不到 icns，用画布画一枚蓝顶带日历，主题蓝随深浅色）
-        cvs = tk.Canvas(w, width=84, height=84, bg=THEME["CARD"],
-                        highlightthickness=0)
-        cvs.pack(pady=(22, 4))
-        cvs.create_rectangle(10, 16, 74, 76, fill=THEME["SOFT"],
-                             outline=THEME["LINE"], width=1)
-        cvs.create_rectangle(10, 16, 74, 32, fill=THEME["BLUE"], outline="")
-        cvs.create_text(42, 24, text="行程", fill="#ffffff",
-                        font=("PingFang SC", 9, "bold"))
-        cvs.create_text(42, 54, text="1.3", fill=THEME["BLUE"],
-                        font=("PingFang SC", 14, "bold"))
-
-        tk.Label(w, text="行程助手", font=("PingFang SC", 20, "bold"),
-                 bg=THEME["CARD"], fg=THEME["INK"]).pack()
-        tk.Label(w, text="输入行程 · 解析时刻 · 写入本机日历", font=FONT_SM,
-                 bg=THEME["CARD"], fg=THEME["MUTED"]).pack(pady=(2, 0))
-        tk.Label(w, text="版本 1.3.0", font=FONT_SM,
-                 bg=THEME["CARD"], fg=THEME["MUTED"]).pack(pady=(2, 12))
-        ttk.Separator(w, orient="horizontal").pack(fill="x", padx=28, pady=(0, 12))
-        grid = tk.Frame(w, bg=THEME["CARD"])
-        grid.pack(padx=28)
-
-        def _row(label, value=None, link=None, url=None):
-            r = tk.Frame(grid, bg=THEME["CARD"])
-            r.pack(fill="x", pady=3)
-            tk.Label(r, text=label, width=4, anchor="w", font=FONT_SM,
-                     bg=THEME["CARD"], fg=THEME["MUTED"]).pack(side="left")
-            if link:
-                lbl = tk.Label(r, text=link, font=FONT_SM, bg=THEME["CARD"],
-                               fg=THEME["BLUE"], cursor="hand2")
-                lbl.pack(side="left")
-                lbl.bind("<Button-1>", lambda _e, u=url: webbrowser.open(u))
-            else:
-                tk.Label(r, text=value, font=FONT_SM, bg=THEME["CARD"],
-                         fg=THEME["INK"]).pack(side="left")
-
-        _row("作者", "MA Bin (nannanpa)")
-        _row("项目", link="macos-apps / calendar-assistant",
-             url="https://github.com/nannanpa/macos-apps/tree/main/calendar-assistant")
-        _row("环境", "读取本机日历（EventStore），全程无网络")
-
-        FlatButton(w, "OK", w.destroy, kind="primary").pack(pady=(16, 20), ipadx=40)
-        w.bind("<Escape>", lambda _e: w.destroy())
-        w.update_idletasks()
-        rx, ry = root.winfo_rootx(), root.winfo_rooty()
-        w.geometry(f"+{rx + (root.winfo_width() - w.winfo_width()) // 2}+"
-                   f"{ry + (root.winfo_height() - w.winfo_height()) // 3}")
+        # 系统标准关于面板：图标/名称/版本/版权行自动取自 Info.plist（v1.0.0 起的样式，
+        # BeamMount 关于页同款风格）。版权行带官方页面地址，见 spec NSHumanReadableCopyright。
+        root.tk.call("::tk::mac::standardAboutPanel")
     menubar = tk.Menu(root)
     apple_menu = tk.Menu(menubar, name="apple", tearoff=0)
     apple_menu.add_command(label="关于 行程助手", command=_show_about)
