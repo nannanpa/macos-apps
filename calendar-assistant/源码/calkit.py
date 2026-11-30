@@ -263,9 +263,15 @@ class CalendarKit:
 
     # ---------- 读回（终点验收通道） ----------
     def find_events_by_title(
-        self, title: str, days_back: int = 30, days_ahead: int = 90
+        self, title: str, days_back: int = 30, days_ahead: int = 90,
+        exact: bool = True
     ) -> list[dict]:
-        """按标题精确匹配读回事件（真实日历存储值，非脚本内部变量）。"""
+        """按标题读回事件（真实日历存储值，非脚本内部变量）。
+
+        exact=True：标题一字不差（读回/删除用，行为与历史版本一致）；
+        exact=False：模糊匹配——任一方包含另一方即命中（历史填充用，
+        如输「值班」命中「值班（马斌）」；空串不参与匹配）。
+        """
         self.request_access()
         now = _dt.datetime.now()
         start = Foundation.NSDate.dateWithTimeIntervalSince1970_(
@@ -279,9 +285,15 @@ class CalendarKit:
         )
         events = self.store.eventsMatchingPredicate_(pred) or []
         out = []
-        for ev in events:
-            if str(ev.title()) == title:
-                out.append(_event_dict(ev))
+        if exact:
+            for ev in events:
+                if str(ev.title()) == title:
+                    out.append(_event_dict(ev))
+        else:
+            for ev in events:
+                et = str(ev.title())
+                if title and et and (title in et or et in title):
+                    out.append(_event_dict(ev))
         out.sort(key=lambda d: d["start"])
         return out
 

@@ -585,6 +585,10 @@ def parse(text: str, now: dt.datetime | None = None,
     if mall:
         if start_dt is not None:
             end_dt = dt.datetime.combine(start_dt.date() + dt.timedelta(days=1), dt.time(0, 0))
+        elif found_date and prev_date is not None:
+            # 纯日期＋全天（无任何时刻）：当天 00:00 → 次日 00:00，覆盖整天
+            start_dt = dt.datetime.combine(prev_date, dt.time(0, 0))
+            end_dt = dt.datetime.combine(prev_date + dt.timedelta(days=1), dt.time(0, 0))
         take(mall.span()[0], mall.span()[1])
 
     # 5) 标题 = 去掉已消费片段后的剩余
@@ -776,6 +780,48 @@ def _expand_course_line(seg: str) -> list[str] | None:
     return out
 
 
+def _expand_duty_line(seg: str) -> list[str] | None:
+    """日期串行展开：一个标题、多个具体日期（值班表/巡检表类非规律轮值）→ 每个日期一条。
+
+    形态：`值班 12月3日、12月5日、12月19日 8:30-17:00`（尾部时刻段/「全天」可选，全行共享）。
+    判定：≥2 个「X月X日」、且日期之间只有分隔符（、，,和与/空白）。日期间含「到/至/~」等
+    区间词的不属于日期串（那是区间+每天语义，走普通解析），头部含周/节/点等周期或时刻词的
+    也不展开。返回 None 走普通解析。值班类本质是非规律轮值：展开出的每条**不带重复规则**。
+    """
+    dates = list(_RE_ABS_DATE.finditer(seg))
+    if len(dates) < 2:
+        return None
+    for a, b in zip(dates, dates[1:]):
+        if not re.fullmatch(r"[、，,和与\s]*", seg[a.end(): b.start()]):
+            return None
+    head = seg[: dates[0].start()].strip()
+    tail = seg[dates[-1].end():].strip()
+    if not head:
+        return None
+    if re.search(r"周|礼拜|星期|节|点|[:：]", head):
+        return None
+    # 尾部末位词块含场地特征字（或数字）且无时刻词时识别为地点，转成「在X」交给
+    # 普通解析收进地点字段（与课程行同一启发式口径）；时刻段/「全天」原样保留
+    loc_token = None
+    tail_rest = tail
+    if tail and not re.search(r"在|地点[:：]|地址[:：]", tail):
+        mt = re.search(r"(\S+)$", tail)
+        if mt:
+            tok = mt.group(1)
+            if (len(tok) <= 20
+                    and not re.search(r"\d{1,2}[:：]|点|节|次|周", tok)
+                    and re.search(r"\d|教室|楼|厅|室|馆|场|房|中心|操场|园", tok)):
+                loc_token = tok
+                tail_rest = tail[: mt.start()].strip()
+    out = []
+    for m in dates:
+        parts = [m.group(0), head] + ([tail_rest] if tail_rest else [])
+        if loc_token:
+            parts.append("在" + loc_token)
+        out.append(" ".join(parts))
+    return out
+
+
 def parse_multi(text: str, now: dt.datetime | None = None,
                 slots: dict[int, tuple[str, str]] | None = None,
                 term_anchor: dt.date | None = None) -> list[Parsed]:
@@ -785,6 +831,8 @@ def parse_multi(text: str, now: dt.datetime | None = None,
     - 按 。；;换行 分句，每句独立解析；
     - 课程表行（一门课多个上课时段）：「高等数学 周一第3-4节、周三第3-4节 主楼302」
       按时段展开成多条，标题/地点共享；
+    - 日期串行（一个标题、多个具体日期）：「值班 12月3日、12月5日 8:30-17:00」
+      按日期展开成多条（值班表/巡检表类非规律轮值），每条独立不带重复规则；
     - 后续句无显式日期但有时刻时，继承前一句的日期（「9:10-9:50进行……」）；
     - 全局「地点：X」标签作用于全部事件；各句内「在X」地点仍按句生效；
     - 无日期时间的残句并入上一条的标题，避免丢信息。
@@ -805,6 +853,18 @@ def parse_multi(text: str, now: dt.datetime | None = None,
     prev_date: dt.date | None = None
 
     for seg in [t.strip() for t in _SENT_SPLIT.split(s) if t.strip()]:
+        # 日期串行展开：一个标题、多个具体日期 → 多条（值班表类非规律轮值）
+        duty = _expand_duty_line(seg)
+        if duty is not None:
+            for sub in duty:
+                p = parse(sub, now, slots, term_anchor)
+                if p.start is None:
+                    continue
+                if p.start is not None:
+                    prev_date = p.start.date()
+                events.append(p)
+            if duty:
+                continue  # 展开成功即本行处理完毕
         # 课程行展开：一门课、多个「周X+节次/时刻」时段 → 多条共享标题/地点的事件
         expanded = _expand_course_line(seg)
         if expanded is not None:

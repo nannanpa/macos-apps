@@ -351,7 +351,7 @@ def run_gui():
         messagebox.showinfo(
             "行程助手",
             "行程助手 CalendarAssistant\n"
-            "版本 1.2.1\n\n"
+            "版本 1.3.0\n\n"
             "© 2026 MA Bin (nannanpa)\n"
             "官方页面 github.com/nannanpa/macos-apps/tree/main/calendar-assistant",
         )
@@ -953,6 +953,121 @@ def run_gui():
                ent_buffer, ent_alarm2, ent_att, ent_url):
         bind_context_menu(_w)
 
+    # ---------- 历史匹配与一键填充（仿原生日历：输同名标题 → 弹最近一次 → 一键带入） ----------
+    # 值班表/巡检表类非规律轮值的用法：日期手输（从排班表抄），标题输一个与历史相同
+    # （或其开头字样）的字样，一键把惯用时段/日历/地点/备注带过来；不生成重复规则。
+    frm_hist = tk.Frame(frm_form, bg=CARD)
+    var_hist = tk.StringVar(value="")
+    tk.Label(frm_hist, textvariable=var_hist, font=FONT_SM, bg=CARD, fg=INK,
+             justify="left", wraplength=640, anchor="w").pack(fill="x", padx=16, pady=(6, 2))
+    row_hist = tk.Frame(frm_hist, bg=CARD)
+    row_hist.pack(fill="x", padx=16, pady=(0, 8))
+    state["hist"] = {"items": [], "idx": 0, "query": ""}
+
+    def _history_query(t: str) -> list[dict]:
+        try:
+            evs = kit.find_events_by_title(t, days_back=400, days_ahead=1, exact=False)
+        except CalendarError:
+            return []
+        evs.sort(key=lambda d: d["start"], reverse=True)
+        return evs
+
+    def _hist_current() -> dict | None:
+        h = state["hist"]
+        return h["items"][h["idx"]] if h["items"] else None
+
+    def _hist_show():
+        h = state["hist"]
+        ev = h["items"][h["idx"]]
+        st, en = ev["start"], ev["end"]
+        wk = "一二三四五六日"[st.weekday()]
+        if en >= st:
+            span = f"{st:%m月%d日（{wk}）} {st:%H:%M}–{en:%H:%M}"
+        else:
+            span = f"{st:%m月%d日（{wk}）} {st:%H:%M}–次日{en:%H:%M}"
+        var_hist.set(
+            f"↺ 历史匹配到 {len(h['items'])} 条“{ev['title']}”，当前第 {h['idx'] + 1} 条："
+            f"{span}·{ev['calendar'] or '默认日历'}——一键填充带入时段/日历/地点/备注，日期保留你输入的。")
+        btn_hist_batch.config(state="normal" if len(state.get("events") or []) >= 2 else "disabled")
+        frm_hist.pack(fill="x", pady=(0, 4))
+
+    def refresh_history(*_):
+        t = ent_title.get().strip()
+        items = _history_query(t) if t else []
+        state["hist"] = {"items": items, "idx": 0, "query": t}
+        if not items:
+            frm_hist.pack_forget()
+            return
+        _hist_show()
+
+    def hist_fill():
+        ev = _hist_current()
+        if not ev:
+            return
+        s, en = ev["start"], ev["end"]
+        dur = en - s
+        cur = None
+        if ent_start.get().strip():
+            try:
+                cur = _parse_dt(ent_start.get())
+            except Exception:
+                cur = None
+        ns = dt.datetime.combine(cur.date(), s.time()) if cur is not None else s
+        ne = ns + dur
+        ent_start.delete(0, "end")
+        ent_start.insert(0, _fmt_dt(ns))
+        ent_end.delete(0, "end")
+        ent_end.insert(0, _fmt_dt(ne))
+        if ev.get("calendar") and ev["calendar"] in state["calendars"]:
+            cmb_cal.set(ev["calendar"])
+        for ent, key in ((ent_loc, "location"), (ent_notes, "notes"), (ent_url, "url")):
+            if ev.get(key):
+                ent.delete(0, "end")
+                ent.insert(0, ev[key])
+        set_status(f"已按历史填充：{ev['title']} {ns:%m-%d %H:%M}–{ne:%H:%M}（日期保留；重复规则与提醒不带）。")
+
+    def hist_next():
+        h = state["hist"]
+        if h["items"]:
+            h["idx"] = (h["idx"] + 1) % len(h["items"])
+            _hist_show()
+
+    def hist_batch():
+        ev = _hist_current()
+        evs = state.get("events") or []
+        if not ev or len(evs) < 2:
+            return
+        s, en = ev["start"], ev["end"]
+        dur = en - s
+        n = 0
+        for p in evs:
+            if p.start is None:
+                continue
+            ns = dt.datetime.combine(p.start.date(), s.time())
+            p.start = ns
+            p.end = ns + dur
+            if ev.get("location") and not p.location:
+                p.location = ev["location"]
+            if ev.get("notes") and not p.notes:
+                p.notes = ev["notes"]
+            p.calendar_hint = ev.get("calendar") or p.calendar_hint
+            n += 1
+        txt_preview.delete("1.0", "end")
+        body_txt = "\n\n".join(
+            f"【第 {i} 条】\n{format_parsed(p)}" for i, p in enumerate(evs, 1)
+        )
+        txt_preview.insert("1.0", f"共解析出 {len(evs)} 条行程（已整批套填历史模板）：\n\n{body_txt}")
+        apply_parsed_to_form(evs[state["eidx"]])
+        update_multi_nav()
+        set_status(f"已整批套填 {n} 条：日期各自保留，时段/地点/备注来自历史模板，请逐条核对后添加。")
+
+    FlatButton(row_hist, "一键填充", hist_fill, kind="primary").pack(side="left")
+    FlatButton(row_hist, "换一次 ▸", hist_next, kind="ghost").pack(side="left", padx=6)
+    btn_hist_batch = FlatButton(row_hist, "整批套填全部", hist_batch, kind="ghost")
+    btn_hist_batch.pack(side="left")
+    FlatButton(row_hist, "重新匹配", refresh_history, kind="ghost").pack(side="left", padx=6)
+    ent_title.bind("<FocusOut>", refresh_history)
+
     frm_btn = tk.Frame(body, bg=BG)
     frm_btn.pack(fill="x", pady=(0, 2))
     # 多条导航（解析出多条时显示）
@@ -1175,6 +1290,7 @@ def run_gui():
             txt_preview.insert("1.0", f"共解析出 {len(evs)} 条行程：\n\n{body}")
         apply_parsed_to_form(evs[0])
         update_multi_nav()
+        refresh_history()
         if len(evs) == 1:
             set_status("解析完成，请核对下方表单后添加。")
         else:
@@ -1195,12 +1311,14 @@ def run_gui():
             state["eidx"] -= 1
             apply_parsed_to_form(state["events"][state["eidx"]])
             update_multi_nav()
+            refresh_history()
 
     def on_next():
         if state["events"] and state["eidx"] < len(state["events"]) - 1:
             state["eidx"] += 1
             apply_parsed_to_form(state["events"][state["eidx"]])
             update_multi_nav()
+            refresh_history()
 
     # ---------- 添加 ----------
     def on_add():
