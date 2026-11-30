@@ -1068,6 +1068,16 @@ def run_gui():
     FlatButton(row_hist, "重新匹配", refresh_history, kind="ghost").pack(side="left", padx=6)
     ent_title.bind("<FocusOut>", refresh_history)
 
+    # 边打字边匹配（对齐原生）：停顿 500ms 后自动查历史，避免每键一次全量查询
+    _hist_debounce = {"id": None}
+
+    def hist_on_key(_e=None):
+        if _hist_debounce["id"] is not None:
+            root.after_cancel(_hist_debounce["id"])
+        _hist_debounce["id"] = root.after(500, refresh_history)
+
+    ent_title.bind("<KeyRelease>", hist_on_key)
+
     frm_btn = tk.Frame(body, bg=BG)
     frm_btn.pack(fill="x", pady=(0, 2))
     # 多条导航（解析出多条时显示）
