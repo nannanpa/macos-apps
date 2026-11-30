@@ -186,10 +186,14 @@ final class AppModel: ObservableObject {
     @Published var downloadLog = ""
     @Published var shareURL = ""
     @Published var shareCode = ""
-    @Published var transferDir = "/"
+    /// 转存目标目录（记住上次真正用过的，与下载保存目录同一套做法）
+    @Published var transferDir =
+        UserDefaults.standard.string(forKey: "panlite.transferDir") ?? "/"
     @Published var transferLog = ""
     @Published var uploadPaths: [String] = []
-    @Published var uploadDir = "/"
+    /// 上传目标目录（同上，记住上次用过的）
+    @Published var uploadDir =
+        UserDefaults.standard.string(forKey: "panlite.uploadDir") ?? "/"
     @Published var uploadLog = ""
     @Published var uploadOverwrite = false
     @Published var showWebLogin = false
@@ -690,6 +694,7 @@ final class AppModel: ObservableObject {
         startBusy()
         uploadLog = ""
         let dir = uploadDir.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "/" : uploadDir
+        UserDefaults.standard.set(dir, forKey: "panlite.uploadDir")
         var args = ["upload"]
         if uploadOverwrite { args.append("--policy=overwrite") }
         args += uploadPaths
@@ -728,6 +733,7 @@ final class AppModel: ObservableObject {
         transferLog = ""
         selectedTab = 3
         message = "已接收网页传来的转存参数，请核对后点“转存”"
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     func performTransfer() {
@@ -736,6 +742,8 @@ final class AppModel: ObservableObject {
         startBusy()
         let dir = transferDir.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? "/" : transferDir
+        // 只在实际转存时落盘：手敲的和目录树选的都会被记住，中途反悔不影响上次的选择
+        UserDefaults.standard.set(dir, forKey: "panlite.transferDir")
         let code = shareCode.trimmingCharacters(in: .whitespacesAndNewlines)
         let cmd = code.isEmpty ? "transfer \(url)" : "transfer \(url) \(code)"
         DispatchQueue.global(qos: .userInitiated).async {
@@ -745,17 +753,31 @@ final class AppModel: ObservableObject {
             let out = PanCore.shared.runInteractive(["cd \(quotedDir)", cmd])
             let cleaned = out.split(separator: "\n")
                 .map(String.init)
+                .map { line -> String in
+                    // 交互式提示符 `BaiduPCS-Go:目录 用户名$ ` 不带换行，会跟输出挤在同一行，先切掉
+                    guard line.hasPrefix("BaiduPCS-Go"), let r = line.range(of: "$ ") else { return line }
+                    return String(line[r.upperBound...])
+                }
                 .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("BaiduPCS-Go >") }
                 .filter { !$0.contains("提示:") }
                 .joined(separator: "\n")
             DispatchQueue.main.async {
                 self.transferLog = cleaned
-                // 原来不管成败都只说“已执行”，用户看不出密码错了还是链接过期了
-                if cleaned.contains("遇到错误") || cleaned.contains("错误代码") {
-                    let errLine = cleaned.split(separator: "\n")
-                        .first { $0.contains("遇到错误") || $0.contains("错误代码") }
-                        .map { $0.trimmingCharacters(in: .whitespaces) } ?? "转存出错"
-                    self.message = "转存失败：\(errLine.prefix(140))"
+                // 内核实际只给三种整句（2026-11-29 实测）：
+                //   分享链接转存到网盘成功, 保存了X到当前目录
+                //   分享链接转存到网盘失败: 文件重复
+                //   分享链接转存到网盘失败: <原因>
+                if cleaned.contains("文件重复") {
+                    self.message = "文件已在网盘里（内核判定重复），无需再转存"
+                } else if cleaned.contains("转存到网盘失败")
+                            || cleaned.contains("遇到错误") || cleaned.contains("错误代码") {
+                    var line = cleaned.split(separator: "\n").first {
+                        $0.contains("失败") || $0.contains("遇到错误") || $0.contains("错误代码")
+                    }.map(String.init) ?? "转存出错"
+                    if let rng = line.range(of: "失败:") ?? line.range(of: "失败：") {
+                        line = String(line[rng.upperBound...])
+                    }
+                    self.message = "转存失败：\(line.trimmingCharacters(in: .whitespaces).prefix(140))"
                 } else if cleaned.contains("成功") {
                     self.message = "转存成功，可到“文件”页点“刷新”查看"
                 } else {
@@ -764,6 +786,55 @@ final class AppModel: ObservableObject {
                 self.stopBusy()
             }
         }
+    }
+
+    /// 整段粘贴后自动拆出链接与提取码。返回是否认出链接。
+    /// 认得出就改写 shareURL / shareCode，认不出保持原样（比如用户正在手打一半）。
+    @discardableResult
+    func absorbShareText(_ raw: String) -> Bool {
+        guard let parsed = ShareText.split(raw) else { return false }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if shareURL != parsed.url { shareURL = parsed.url }
+        if !parsed.code.isEmpty && shareCode != parsed.code {
+            shareCode = parsed.code
+            message = "已自动识别提取码：\(parsed.code)"
+        } else if trimmed != parsed.url && shareURL == parsed.url && parsed.code.isEmpty {
+            message = "已自动拆出分享链接"
+        }
+        if !parsed.dir.isEmpty && transferDir != parsed.dir { transferDir = parsed.dir }
+        return true
+    }
+}
+
+// MARK: - 分享文本识别
+
+/// 把「链接： https://… 提取码：6u8h」这类整段文本拆成链接 + 提取码（+ 目录）。
+/// 纯函数、不碰界面，便于单独验证。
+enum ShareText {
+    static func split(_ raw: String) -> (url: String, code: String, dir: String)? {
+        let text = raw.replacingOccurrences(of: "\u{3000}", with: " ")
+        // 1. 链接：先找带协议的，再退一步认裸的 pan.baidu.com/...
+        let urlOpt = group1(text, #"https?://[^\s，,；;、）)】」\"'<>]+"#)
+            ?? group1(text, #"pan\.baidu\.com/[^\s，,；;、）)】」\"'<>]+"#).map { "https://" + $0 }
+        guard let url = urlOpt else { return nil }
+        let found = url.trimmingCharacters(in: CharacterSet(charactersIn: "，,。.;；、)）】」\"'"))
+        // 2. 提取码：关键词式 → 链接里的 pwd= → 末尾孤立四位
+        let code = group1(text, #"(?:提取码|提取密码|密码|访问码|pwd)\s*[:：=]?\s*([0-9A-Za-z]{4})"#)
+            ?? group1(text, #"[?&]pwd=([0-9A-Za-z]{4})"#)
+            ?? group1(text, #"(?:^|\s)([0-9A-Za-z]{4})\s*$"#)
+            ?? ""
+        // 3. 可选目录：目录：/我的资源
+        let dir = group1(text, #"目录\s*[:：]\s*(\/[^\s，,；;]*)"#) ?? ""
+        return (found, code, dir)
+    }
+
+    /// 取第 1 个捕获组（没有分组时取整段）
+    private static func group1(_ s: String, _ pattern: String) -> String? {
+        guard let re = try? NSRegularExpression(pattern: pattern) else { return nil }
+        guard let m = re.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) else { return nil }
+        let g = m.numberOfRanges > 1 ? m.range(at: 1) : m.range(at: 0)
+        guard g.location != NSNotFound, let r = Range(g, in: s) else { return nil }
+        return String(s[r])
     }
 }
 
@@ -1094,8 +1165,10 @@ struct DownloadView: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 Button("更改…") { m.chooseDownloadDir() }
                     .font(.caption)
+                    .fixedSize()
                 Spacer()
                 if m.queueRunning {
                     ProgressView().scaleEffect(0.5)
@@ -1121,6 +1194,7 @@ struct DownloadView: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     Spacer()
                 }
             }
@@ -1286,14 +1360,29 @@ struct TransferView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("转存分享链接").font(.title2).bold()
-            TextField("https://pan.baidu.com/s/xxxx", text: $m.shareURL)
-                .textFieldStyle(.roundedBorder)
-            TextField("提取码（没有可留空）", text: $m.shareCode)
-                .textFieldStyle(.roundedBorder).frame(maxWidth: 240)
+            HStack(spacing: 8) {
+                TextField("整段粘贴也行：链接 + 提取码", text: $m.shareURL)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(maxWidth: .infinity)
+                    .onChange(of: m.shareURL) { v in _ = m.absorbShareText(v) }
+                Button("粘贴并识别") {
+                    guard let s = NSPasteboard.general.string(forType: .string),
+                          !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                        m.message = "剪贴板是空的"
+                        return
+                    }
+                    if !m.absorbShareText(s) { m.message = "剪贴板里没找到网盘分享链接" }
+                }
+                .fixedSize()
+            }
+            TextField("提取码（没有可留空；粘贴整段时自动填）", text: $m.shareCode)
+                .textFieldStyle(.roundedBorder).frame(maxWidth: 300, alignment: .leading)
             HStack(spacing: 8) {
                 TextField("转存到网盘目录（默认 /）", text: $m.transferDir)
                     .textFieldStyle(.roundedBorder)
+                    .frame(maxWidth: .infinity)
                 Button("选择目录…") { m.openDirPicker(0, start: m.transferDir) }
+                    .fixedSize()
             }
             .sheet(isPresented: Binding(get: { m.dirPickerFor == 0 },
                                         set: { if !$0 { m.dirPickerFor = -1 } })) {
@@ -1305,9 +1394,15 @@ struct TransferView: View {
                     .font(.system(size: 12, design: .monospaced))
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            Text(m.message).font(.caption).foregroundColor(.secondary)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            Text(m.message)
+                .font(.caption)
+                .foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
 
@@ -1345,9 +1440,12 @@ struct UploadView: View {
             HStack {
                 TextField("上传到网盘目录（默认 /）", text: $m.uploadDir)
                     .textFieldStyle(.roundedBorder)
+                    .frame(maxWidth: .infinity)
                 Button("选择目录…") { m.openDirPicker(1, start: m.uploadDir) }
+                    .fixedSize()
                 Toggle("同名覆盖", isOn: $m.uploadOverwrite)
                     .toggleStyle(.checkbox)
+                    .fixedSize()
                     .help("默认跳过同名文件；勾选后覆盖")
             }
             .sheet(isPresented: Binding(get: { m.dirPickerFor == 1 },
@@ -1362,9 +1460,15 @@ struct UploadView: View {
                     .font(.system(size: 11, design: .monospaced))
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            Text(m.message).font(.caption).foregroundColor(.secondary)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            Text(m.message)
+                .font(.caption)
+                .foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
 
@@ -1617,7 +1721,9 @@ struct BaiduPanLiteApp: App {
     var body: some Scene {
         // 功能入口全部在窗口内（登录/文件/下载/转存/上传 + 刷新/上级）。
         // 不加 .commands：那会让 SwiftUI 更积极地重建菜单，反而闪得更厉害。
-        WindowGroup {
+        // 用 Window 而不是 WindowGroup：每收到一次 panlite:// 拉起，WindowGroup 都会新开一个场景窗，
+        // 连点两次网页链接就变成三个窗口叠在一起。Window 是单窗场景，重复拉起只切标签。
+        Window("网盘轻应用", id: "main") {
             ContentView().environmentObject(model)
         }
     }
