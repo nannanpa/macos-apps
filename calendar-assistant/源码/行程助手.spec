@@ -55,7 +55,7 @@ app = BUNDLE(
         "CFBundleDisplayName": APP_NAME,
         "CFBundleName": APP_NAME,
         "CFBundleShortVersionString": "1.3.0",
-        "CFBundleVersion": "1.3.0",
+        # 不设 CFBundleVersion（build 号）：标准关于面板即显示「版本 1.3.0」不带括号
         "LSMinimumSystemVersion": "12.0",
         "NSHighResolutionCapable": True,
         "LSApplicationCategoryType": "public.app-category.productivity",
