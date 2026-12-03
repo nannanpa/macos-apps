@@ -1,12 +1,36 @@
 #!/usr/bin/env python3
-"""非空挂 BeamMount v1.3.0 发布脚本（幂等，复用 v1.2.2 模式）"""
+"""非空挂 BeamMount 通用发布脚本（参数化，替代逐版脚本）
+
+用法：
+    python3 release.py <版本号>            # 例：python3 release.py 1.3.1
+
+前置条件（按序人工完成）：
+    1. 改码、编译部署验收完毕
+    2. bash 打包.sh                        # dmg 产物：发布/BeamMount-<版本>-arm64.dmg
+    3. 写好 发布说明-v<版本>.md             # Release 正文
+    4. README 下载链接与变更段已更新并提交
+    5. git push origin main                # Release 的 tag 会指向远端 main HEAD
+
+幂等：Release/资产已存在则跳过，可安全重跑。
+"""
 import subprocess, json, urllib.request, sys
 
+if len(sys.argv) < 2:
+    print(__doc__)
+    sys.exit(1)
+V = sys.argv[1].lstrip('vV')
+
 API = 'https://api.github.com/repos/nannanpa/macos-apps'
-TAG = 'v1.3.0-beammount'
-ASSET = 'BeamMount-1.3.0-arm64.dmg'
-DMG = '/Users/mabin/WorkBuddy/macos-apps/beam-mount/发布/' + ASSET
-NOTES = '/Users/mabin/WorkBuddy/macos-apps/beam-mount/发布说明-v1.3.0.md'
+TAG = f'v{V}-beammount'
+ASSET = f'BeamMount-{V}-arm64.dmg'
+DMG = f'/Users/mabin/WorkBuddy/macos-apps/beam-mount/发布/{ASSET}'
+NOTES = f'/Users/mabin/WorkBuddy/macos-apps/beam-mount/发布说明-v{V}.md'
+
+import os
+if not os.path.isfile(DMG):
+    print(f'dmg 不存在：{DMG}（先跑 bash 打包.sh）'); sys.exit(1)
+if not os.path.isfile(NOTES):
+    print(f'发版说明不存在：{NOTES}'); sys.exit(1)
 
 p = subprocess.run(['git', 'credential', 'fill'],
                    input='protocol=https\nhost=github.com\n\n',
@@ -18,8 +42,7 @@ for line in p.stdout.splitlines():
         cred[k] = v
 tok = cred.get('password', '')
 if not tok:
-    print('无 token，退出')
-    sys.exit(1)
+    print('无 token，退出'); sys.exit(1)
 
 def call(method, url, data=None, raw_body=None, ctype=None):
     body = raw_body if raw_body is not None else (json.dumps(data).encode() if data else None)
@@ -40,7 +63,7 @@ try:
 except Exception:
     print('Release 不存在，新建')
     body = {'tag_name': TAG,
-            'name': 'BeamMount · 非空挂 v1.3.0',
+            'name': f'BeamMount · 非空挂 v{V}',
             'body': open(NOTES, encoding='utf-8').read(),
             'draft': False, 'prerelease': False}
     rel = jload(call('POST', f'{API}/releases', body))
