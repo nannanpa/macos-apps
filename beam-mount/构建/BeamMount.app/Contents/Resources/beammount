@@ -315,7 +315,7 @@ cmd_gui() {
 cmd_supervise() {
   local mnt="$1"
   local interval=60 probe_sec=8 max_strikes=2 strikes=0
-  local heals=0 max_heals=3 retrying=0
+  local heals=0 max_heals=3 retrying=0 standby=0
   local wdlog="$CONFIG_DIR/watchdog.log"
 
   logline() { printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >>"$wdlog"; }
@@ -346,14 +346,25 @@ cmd_supervise() {
     if ! mount | grep -q " on ${mnt} "; then
       if [ "$retrying" = "1" ]; then
         heals=$((heals+1))
-        if [ "$heals" -gt "$max_heals" ]; then
-          logline "自愈 ${heals} 轮未成功，守护退出（手机重新上线后请手动 beammount gui）"
-          exit 0
+        if [ "$heals" -le "$max_heals" ]; then
+          logline "自愈第 ${heals}/${max_heals} 轮：尝试重新挂载"
+          if "$0" gui >/dev/null 2>&1; then
+            logline "自愈成功：已重新挂载（新守护接管）"
+            exit 0
+          fi
+          continue
         fi
-        logline "自愈第 ${heals}/${max_heals} 轮：尝试重新挂载"
-        if "$0" gui >/dev/null 2>&1; then
-          logline "自愈成功：已重新挂载（新守护接管）"
-          exit 0
+        # 速试轮次用尽：转入待命，降频等设备上线（常驻管家模式，不再退出）
+        if [ "$standby" != "1" ]; then
+          logline "速试 ${max_heals} 轮未果，转入待命：设备上线即自动重挂（每 ${interval}s 一探）"
+          standby=1
+        fi
+        if phone_up; then
+          logline "设备重新上线，尝试重挂"
+          if "$0" gui >/dev/null 2>&1; then
+            logline "待命重挂成功（新守护接管）"
+            exit 0
+          fi
         fi
         continue
       fi
