@@ -276,8 +276,14 @@ cmd_gui() {
     fi
   fi
   # adb server 刚启动时 mDNS 自动发现需几秒（无线调试端口变化致 saved_addr 失效时，
-  # mdns 自动注册是唯一路径）——给 3 秒窗口再判离线
-  if ! any_device_online; then sleep 3; fi
+  # mdns 自动注册是唯一路径）——轮询最多 20 秒再判离线（S24 Ultra 拒绝 IP 直连，
+  # mdns 是唯一重连路径，3 秒窗口不够它完成发现）
+  if ! any_device_online; then
+    local _w=0
+    while [ "$_w" -lt 10 ] && ! any_device_online; do
+      sleep 2; _w=$((_w + 1))
+    done
+  fi
   if ! any_device_online; then
     err "手机未连接。先在终端跑：beammount connect 手机IP:端口"
     echo "  （S24 Ultra 无线调试端口每次开关会变，需到无线调试主页重新看一眼）"
@@ -452,7 +458,7 @@ EOF
 }
 
 case "$1" in
-  pair)       cmd_pair ;;
+  pair)       shift; cmd_pair "$@" ;;
   connect)    shift; cmd_connect "$@" ;;
   disconnect) cmd_disconnect ;;
   status)     cmd_status ;;

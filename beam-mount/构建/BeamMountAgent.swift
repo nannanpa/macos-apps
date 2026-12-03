@@ -1,5 +1,7 @@
 // BeamMountAgent.swift — 非空挂菜单栏常驻壳
 // 只做界面与状态显示，业务逻辑全部复用 Resources/beammount 脚本
+// 面板为自绘 NSPanel（无边框、无三角凸起、窄缝贴菜单栏、左对齐图标），
+// 原右键菜单全部并入面板底部设置区（参照"系统数据"的交互）
 import AppKit
 import ServiceManagement
 
@@ -7,16 +9,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     var timer: Timer?
     var busy = false            // 挂载/推出动作进行中，防重复点击
-    var stateItem: NSMenuItem?
-    var actItem: NSMenuItem?
-    var menu: NSMenu?
-    var popover: NSPopover?
+    var panel: NSPanel?
+    var monitor: Any?           // 全局点击监听：点外面自动收面板
     lazy var panelVC = StatusPanelVC()
     var deviceModel: String?
     var connType: String?
-    var autoStartItem: NSMenuItem?
 
     let mnt = "/Users/mabin/mnt/android"
+    let projectURL = "https://github.com/nannanpa/macos-apps/tree/main/beam-mount"
     var beamPath: String { Bundle.main.resourcePath! + "/beammount" }
     var adbPath: String { Bundle.main.resourcePath! + "/adb" }
 
@@ -27,10 +27,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         statusItem.button?.image = AppDelegate.beamIcon()
         statusItem.button?.image?.isTemplate = true
-        buildMenu()
-        setupPopover()
-        // 左键弹状态面板，右键弹菜单
-        statusItem.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        setupPanel()
+        statusItem.button?.sendAction(on: [.leftMouseUp])
         statusItem.button?.action = #selector(statusClicked)
         statusItem.button?.target = self
         timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { _ in self.refresh() }
@@ -60,65 +58,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return img
     }
 
-    func buildMenu() {
-        let m = NSMenu()
-        let state = NSMenuItem(title: "检查中…", action: nil, keyEquivalent: "")
-        m.addItem(state); self.stateItem = state
-        m.addItem(.separator())
-        let act = NSMenuItem(title: "挂载", action: #selector(toggleMount), keyEquivalent: "m")
-        act.target = self
-        m.addItem(act); self.actItem = act
-        let pair = NSMenuItem(title: "配对手机…", action: #selector(startPairing), keyEquivalent: "p")
-        pair.target = self
-        m.addItem(pair)
-        let finder = NSMenuItem(title: "在访达中显示", action: #selector(openFinder), keyEquivalent: "f")
-        finder.target = self
-        m.addItem(finder)
-        let log = NSMenuItem(title: "查看运行日志", action: #selector(showLog), keyEquivalent: "l")
-        log.target = self
-        m.addItem(log)
-        m.addItem(.separator())
-        let about = NSMenuItem(title: "关于 BeamMount", action: #selector(about), keyEquivalent: "")
-        about.target = self
-        m.addItem(about)
-        let auto = NSMenuItem(title: "开机自启", action: #selector(toggleAutoStart), keyEquivalent: "")
-        auto.target = self
-        auto.state = autoStartEnabled() ? .on : .off
-        m.addItem(auto); self.autoStartItem = auto
-        let quit = NSMenuItem(title: "退出", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        m.addItem(quit)
-        m.autoenablesItems = false
-        self.menu = m
-    }
-
-    // —— 状态面板（popover）——
-    func setupPopover() {
-        let p = NSPopover()
-        p.behavior = .transient          // 点外面自动收
-        p.contentSize = NSSize(width: 340, height: 0)
+    // —— 状态面板（自绘 NSPanel）——
+    func setupPanel() {
         panelVC.delegate = self
-        p.contentViewController = panelVC
-        self.popover = p
+        let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 340, height: 360),
+                        styleMask: [.borderless, .nonactivatingPanel],
+                        backing: .buffered, defer: false)
+        p.isOpaque = false
+        p.backgroundColor = .clear
+        p.hasShadow = true
+        p.level = .statusBar
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        p.isReleasedWhenClosed = false
+        p.contentView = panelVC.view
+        self.panel = p
     }
 
-    @objc func statusClicked() {
-        guard let ev = NSApp.currentEvent else { togglePanel(); return }
-        if ev.type == .rightMouseUp || (ev.type == .leftMouseUp && ev.modifierFlags.contains(.control)),
-           let m = menu, let btn = statusItem.button {
-            popover?.performClose(nil)
-            m.popUp(positioning: nil, at: NSPoint(x: 0, y: btn.bounds.maxY + 6), in: btn)
-        } else {
-            togglePanel()
+    var panelShown: Bool { panel?.isVisible == true }
+
+    @objc func statusClicked() { togglePanel() }
+
+    func togglePanel() { panelShown ? hidePanel() : showPanel() }
+
+    func showPanel() {
+        guard let p = panel, let btn = statusItem.button, let win = btn.window else { return }
+        refreshPanelData()
+        panelVC.setAutoStart(autoStartEnabled())
+        let size = panelVC.view.frame.size   // 340 × 360
+        // 左缘对齐状态栏图标；靠右溢出时向内收（留 8px 边距）
+        var x = win.frame.origin.x
+        if let s = win.screen ?? NSScreen.main {
+            x = min(x, s.frame.maxX - size.width - 8)
+            x = max(x, s.frame.minX + 8)
+        }
+        // 顶部窄缝 6px：面板顶 = 菜单栏下沿 - 6
+        let y = win.frame.minY - 6 - size.height
+        p.setFrameOrigin(NSPoint(x: x, y: y))
+        p.makeKeyAndOrderFront(nil)
+        monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            self?.hidePanel()
         }
     }
 
-    func togglePanel() {
-        guard let p = popover, let btn = statusItem.button else { return }
-        if p.isShown { p.performClose(nil) }
-        else {
-            refreshPanelData()
-            p.show(relativeTo: btn.bounds, of: btn, preferredEdge: .minY)
-        }
+    func hidePanel() {
+        panel?.orderOut(nil)
+        if let m = monitor { NSEvent.removeMonitor(m); monitor = nil }
     }
 
     // 面板数据：状态走同步快查，设备信息走异步（adb 子进程 ~百毫秒，不能卡主线程）
@@ -133,7 +117,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             var model: String?; var conn: String?
             for line in dev.split(separator: "\n") where line.contains("model:") {
                 let serial = line.split(separator: " ").first.map(String.init) ?? ""
-                conn = (serial.contains(":") && serial.contains(".")) ? "无线调试" : "USB"
+                // 无线两种形态：IP:端口 直连，或 mDNS 服务名（adb-xxx._adb-tls-connect._tcp）
+                conn = (serial.contains(":") || serial.contains("._adb-tls")) ? "无线调试" : "USB"
                 if let r = line.range(of: "model:") {
                     model = line[r.upperBound...].split(separator: " ").first.map(String.init)
                 }
@@ -141,7 +126,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             DispatchQueue.main.async {
                 self.deviceModel = model; self.connType = conn
-                if self.popover?.isShown == true {
+                if self.panelShown {
                     self.panelVC.update(mounted: mounted, vol: self.mountVolume(), watchdog: wd,
                                         device: model, conn: conn, busy: self.busy)
                 }
@@ -175,23 +160,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func refresh() {
-        guard !busy, let state = stateItem, let act = actItem else { return }
-        if let vol = mountVolume() {
-            state.title = "● \(vol) 已挂载"
-            act.title = "推出"
-        } else {
-            state.title = watchdogAlive() ? "○ 守护运行中" : "○ 未挂载"
-            act.title = "挂载"
-        }
+        guard !busy else { return }
         // 面板开着时随主循环一起刷
-        if popover?.isShown == true { refreshPanelData() }
+        if panelShown { refreshPanelData() }
     }
 
-    func setBusy(_ b: Bool) {
-        busy = b
-        actItem?.isEnabled = !b
-        if b { stateItem?.title = "…处理中" }
-    }
+    func setBusy(_ b: Bool) { busy = b }
 
     // —— 动作 ——
     @objc func toggleMount() {
@@ -199,8 +173,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let mounting = mountVolume() != nil
         setBusy(true)
         DispatchQueue.global().async {
-            _ = self.run(self.beamPath, mounting ? ["disconnect"] : ["gui"])
-            DispatchQueue.main.async { self.setBusy(false); self.refresh() }
+            let log = self.run(self.beamPath, mounting ? ["disconnect"] : ["gui"])
+            DispatchQueue.main.async {
+                self.setBusy(false)
+                let ok = mounting || self.mountVolume() != nil
+                self.refresh()
+                if !ok {
+                    // 失败必须出声：静默失败=用户以为点了没反应
+                    NSApp.activate(ignoringOtherApps: true)
+                    let a = NSAlert()
+                    a.messageText = mounting ? "推出失败" : "挂载失败"
+                    a.informativeText = log.isEmpty ? "脚本无输出" : String(log.suffix(400))
+                    a.runModal()
+                }
+            }
         }
     }
     @objc func openFinder() {
@@ -219,16 +205,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.informativeText = "【守护】\n\(tail(wd))\n\n【serve】\n\(tail(sv))"
         alert.runModal()
     }
-    @objc func about() {
-        // 系统标准关于面板：图标/名称/版本自动取自 Info.plist，
-        // 标语与来源说明走 Credits.rtf（与行程助手同款风格）
-        NSApp.activate(ignoringOtherApps: true)
-        NSApp.orderFrontStandardAboutPanel(self)
-    }
 
     // —— 配对向导（手机端清了配对/首次使用时用）——
     @objc func startPairing() {
-        popover?.performClose(nil)
+        hidePanel()
         NSApp.activate(ignoringOtherApps: true)
         let a = NSAlert()
         a.messageText = "配对手机"
@@ -319,7 +299,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             a.informativeText = error.localizedDescription
             a.runModal()
         }
-        autoStartItem?.state = autoStartEnabled() ? .on : .off
+        panelVC.setAutoStart(autoStartEnabled())
     }
 
     func run(_ path: String, _ args: [String]) -> String {
@@ -337,6 +317,8 @@ protocol PanelDelegate: AnyObject {
     func mountToggle()
     func openFinder()
     func showLogPanel()
+    func startPairing()
+    func toggleAutoStart()
 }
 
 final class StatusPanelVC: NSViewController {
@@ -351,26 +333,37 @@ final class StatusPanelVC: NSViewController {
     let beatValue = NSTextField(labelWithString: "—")
     let eventLabel = NSTextField(labelWithString: "暂无事件")
     let actionBtn = NSButton(title: "挂载", target: nil, action: nil)
+    let autoSwitch = NSSwitch()
+    let pairBtn = NSButton(title: "配对手机…", target: nil, action: nil)
+    let pairHint = NSTextField(labelWithString: "设备失联时用")
 
     override func loadView() {
-        let v = NSView(frame: NSRect(x: 0, y: 0, width: 340, height: 268))
+        // 根视图用毛玻璃材质 + 圆角描边，做出系统弹层质感
+        let v = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: 340, height: 360))
+        v.material = .popover
+        v.state = .active
+        v.wantsLayer = true
+        v.layer?.cornerRadius = 12
+        v.layer?.masksToBounds = true
+        v.layer?.borderWidth = 0.5
+        v.layer?.borderColor = NSColor.separatorColor.cgColor
         view = v
 
         // 头部：图标 + 名称 + 版本
         let icon = NSImageView(image: AppDelegate.beamIcon())
-        icon.frame = NSRect(x: 16, y: 216, width: 36, height: 36)
+        icon.frame = NSRect(x: 16, y: 308, width: 36, height: 36)
         icon.image?.isTemplate = false
         let title = NSTextField(labelWithString: "非空挂 BeamMount")
         title.font = .systemFont(ofSize: 15, weight: .semibold)
-        title.frame = NSRect(x: 62, y: 234, width: 200, height: 20)
+        title.frame = NSRect(x: 62, y: 326, width: 200, height: 20)
         verLabel.font = .systemFont(ofSize: 12)
         verLabel.textColor = .secondaryLabelColor
-        verLabel.stringValue = "v\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?") · 守护状态见下"
-        verLabel.frame = NSRect(x: 62, y: 216, width: 240, height: 16)
+        verLabel.stringValue = "v\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?") · MA Bin (nannanpa)"
+        verLabel.frame = NSRect(x: 62, y: 308, width: 240, height: 16)
         v.addSubview(icon); v.addSubview(title); v.addSubview(verLabel)
 
         // 状态卡：圆点 + 状态 + 连接方式 + 挂载路径
-        let card1 = cardView(frame: NSRect(x: 16, y: 152, width: 308, height: 56))
+        let card1 = cardView(frame: NSRect(x: 16, y: 244, width: 308, height: 56))
         dot.frame = NSRect(x: 14, y: 36, width: 8, height: 8)
         dot.wantsLayer = true; dot.layer?.cornerRadius = 4; dot.layer?.backgroundColor = NSColor.systemGray.cgColor
         dot.setFrameOrigin(NSPoint(x: 14, y: 36))
@@ -390,14 +383,14 @@ final class StatusPanelVC: NSViewController {
         v.addSubview(card1)
 
         // 两格信息：设备 / 守护
-        let card2 = cardView(frame: NSRect(x: 16, y: 96, width: 149, height: 48))
+        let card2 = cardView(frame: NSRect(x: 16, y: 188, width: 149, height: 48))
         addKV(card: card2, k: "设备", val: devValue)
-        let card3 = cardView(frame: NSRect(x: 175, y: 96, width: 149, height: 48))
+        let card3 = cardView(frame: NSRect(x: 175, y: 188, width: 149, height: 48))
         addKV(card: card3, k: "守护", val: beatValue)
         v.addSubview(card2); v.addSubview(card3)
 
         // 最近事件卡
-        let card4 = cardView(frame: NSRect(x: 16, y: 44, width: 308, height: 44))
+        let card4 = cardView(frame: NSRect(x: 16, y: 136, width: 308, height: 44))
         let evk = NSTextField(labelWithString: "最近事件")
         evk.font = .systemFont(ofSize: 11); evk.textColor = .secondaryLabelColor
         evk.frame = NSRect(x: 12, y: 26, width: 80, height: 14)
@@ -408,18 +401,58 @@ final class StatusPanelVC: NSViewController {
         card4.addSubview(evk); card4.addSubview(eventLabel)
         v.addSubview(card4)
 
-        // 底部按钮：挂载/推出（主）、访达、日志
+        // 主按钮行：挂载/推出（主）、访达、日志
         actionBtn.bezelStyle = .rounded
         actionBtn.target = self; actionBtn.action = #selector(tapMount)
-        actionBtn.frame = NSRect(x: 16, y: 10, width: 100, height: 26)
+        actionBtn.frame = NSRect(x: 16, y: 102, width: 100, height: 26)
         actionBtn.keyEquivalent = "\r"
         v.addSubview(actionBtn)
         let finder = NSButton(title: "访达", target: self, action: #selector(tapFinder))
-        finder.bezelStyle = .rounded; finder.frame = NSRect(x: 124, y: 10, width: 100, height: 26)
+        finder.bezelStyle = .rounded; finder.frame = NSRect(x: 124, y: 102, width: 100, height: 26)
         v.addSubview(finder)
         let logBtn = NSButton(title: "日志", target: self, action: #selector(tapLog))
-        logBtn.bezelStyle = .rounded; logBtn.frame = NSRect(x: 232, y: 10, width: 92, height: 26)
+        logBtn.bezelStyle = .rounded; logBtn.frame = NSRect(x: 232, y: 102, width: 92, height: 26)
         v.addSubview(logBtn)
+
+        // —— 设置区（原右键菜单并入）——
+        let sep = NSView(frame: NSRect(x: 16, y: 94, width: 308, height: 1))
+        sep.wantsLayer = true
+        sep.layer?.backgroundColor = NSColor.separatorColor.cgColor
+        v.addSubview(sep)
+
+        // 开机自启：开关行
+        let autoLabel = NSTextField(labelWithString: "开机自启")
+        autoLabel.font = .systemFont(ofSize: 13)
+        autoLabel.frame = NSRect(x: 18, y: 64, width: 120, height: 18)
+        autoSwitch.frame = NSRect(x: 282, y: 62, width: 40, height: 24)
+        autoSwitch.target = self; autoSwitch.action = #selector(tapAutoStart)
+        v.addSubview(autoLabel); v.addSubview(autoSwitch)
+
+        // 配对手机…：列表行（未挂载时标橙提醒）
+        pairBtn.isBordered = false
+        pairBtn.alignment = .left
+        pairBtn.target = self; pairBtn.action = #selector(tapPair)
+        pairBtn.frame = NSRect(x: 16, y: 36, width: 160, height: 20)
+        v.addSubview(pairBtn)
+        pairHint.font = .systemFont(ofSize: 11)
+        pairHint.textColor = .tertiaryLabelColor
+        pairHint.alignment = .right
+        pairHint.frame = NSRect(x: 180, y: 38, width: 140, height: 14)
+        v.addSubview(pairHint)
+
+        // 底部行：项目地址（左） / 退出（右）
+        let projBtn = NSButton(title: "项目主页", target: self, action: #selector(tapProject))
+        projBtn.isBordered = false
+        projBtn.alignment = .left
+        projBtn.font = .systemFont(ofSize: 13)
+        projBtn.frame = NSRect(x: 16, y: 10, width: 160, height: 20)
+        v.addSubview(projBtn)
+        let quitBtn = NSButton(title: "退出 BeamMount", target: self, action: #selector(tapQuit))
+        quitBtn.isBordered = false
+        quitBtn.alignment = .right
+        quitBtn.font = .systemFont(ofSize: 13)
+        quitBtn.frame = NSRect(x: 180, y: 10, width: 144, height: 20)
+        v.addSubview(quitBtn)
     }
 
     func cardView(frame: NSRect) -> NSView {
@@ -438,6 +471,8 @@ final class StatusPanelVC: NSViewController {
         val.frame = NSRect(x: 12, y: 10, width: 125, height: 16)
         card.addSubview(key); card.addSubview(val)
     }
+
+    func setAutoStart(_ on: Bool) { autoSwitch.state = on ? .on : .off }
 
     func update(mounted: Bool, vol: String?, watchdog: Bool, device: String?, conn: String?, busy: Bool) {
         if mounted {
@@ -458,6 +493,11 @@ final class StatusPanelVC: NSViewController {
         beatValue.stringValue = watchdog ? "运行中" : "已停止"
         beatValue.textColor = watchdog ? .systemGreen : .systemOrange
         actionBtn.isEnabled = !busy
+        // 未挂载（含守护在跑但手机失联）时，配对入口标橙提醒
+        pairBtn.attributedTitle = NSAttributedString(
+            string: "配对手机…",
+            attributes: [.font: NSFont.systemFont(ofSize: 13),
+                         .foregroundColor: mounted ? NSColor.labelColor : NSColor.systemOrange])
     }
 
     func setEvent(_ s: String) { eventLabel.stringValue = s }
@@ -465,6 +505,14 @@ final class StatusPanelVC: NSViewController {
     @objc func tapMount() { delegate?.mountToggle() }
     @objc func tapFinder() { delegate?.openFinder() }
     @objc func tapLog() { delegate?.showLogPanel() }
+    @objc func tapPair() { delegate?.startPairing() }
+    @objc func tapAutoStart() { delegate?.toggleAutoStart() }
+    @objc func tapProject() {
+        if let u = URL(string: "https://github.com/nannanpa/macos-apps/tree/main/beam-mount") {
+            NSWorkspace.shared.open(u)
+        }
+    }
+    @objc func tapQuit() { NSApp.terminate(nil) }
 }
 
 extension AppDelegate: PanelDelegate {
