@@ -10,7 +10,7 @@
 
 ## 下载安装
 
-1. 打开 [Latest Release](https://github.com/nannanpa/macos-apps/releases/latest)，下载 `BeamMount-1.2.1-arm64.dmg`（**已内含 FUSE-T 安装包**，不用再上网找依赖）
+1. 打开 [Latest Release](https://github.com/nannanpa/macos-apps/releases/latest)，下载 `BeamMount-1.2.2-arm64.dmg`（**已内含 FUSE-T 安装包**，不用再上网找依赖）
 2. 打开 DMG，把 **BeamMount** 拖入 Applications 文件夹
 3. 首次打开：安装包未做公证（无签名），若系统提示"无法验证开发者"或"已损坏"，请 **右键点击应用 → 打开 → 打开**；若仍被拦，终端执行 `xattr -cr /Applications/BeamMount.app` 后重试
 4. **首次运行**会弹窗提示安装 FUSE-T（访达挂载必需，20 多 MB）：点「安装 FUSE-T」→ 系统安装器一路「继续」「安装」→ 提示输入 **Mac 开机密码**（不是 Apple ID；输密码时屏幕不显示字符是正常的）→ 装完**不用重启**，再双击一次 BeamMount。
@@ -74,6 +74,12 @@ beammount volname --auto        # 恢复自动读型号
 - 手动 `disconnect` 时守护随挂载一起收掉，不留孤儿进程
 
 日志在 `~/Library/Application Support/BeamMount/watchdog.log`（守护启动/异常判定/推出结果三类记录）。理论最迟 2–4 分钟自动推出，这是有意保守的代价。
+
+## v1.2.2 变更
+
+- **假离线自愈**：巡检遇"手机离线"不再直接判死——先自动重启 adb server 再重测。adb 长期运行后 mDNS 设备发现会卡死（Mac 休眠唤醒、网络切换后易触发），此前只能手动 `adb kill-server`，现在守护 60 秒内自己恢复，挂载不受影响。
+- **自动重挂**：手机真离线（关机、出门）导致挂载被推出后，守护每 60 秒重试重新挂载、至多 3 轮，手机回来即自动恢复访达挂载；连续 3 轮不成才退出并留日志。
+- **连接判定加 3 秒 mDNS 窗口**：一键挂载时给 adb 的无线设备发现留出就绪时间，不再误报"手机未连接"。
 
 ## v1.2.1 变更
 
