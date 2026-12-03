@@ -25,18 +25,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     // 与 app 图标同款：手机机身 + 顶部信号波（template：只画 alpha，明暗菜单栏自动适配）
+    // 画布 22×22（Apple 状态栏模板图标准尺寸）：18×18 时外圈弧顶 13.5+4.6+0.7=18.8 超界被裁。
     func beamIcon() -> NSImage {
-        let s = CGFloat(18)
+        let s = CGFloat(22)
         let img = NSImage(size: NSSize(width: s, height: s), flipped: false) { rect in
             NSColor.black.setStroke()
             // 手机机身（圆角矩形）
-            let phone = NSBezierPath(roundedRect: NSRect(x: 5.5, y: 1.5, width: 7, height: 11.5),
+            let phone = NSBezierPath(roundedRect: NSRect(x: 7.5, y: 2.5, width: 7, height: 11.5),
                                      xRadius: 1.8, yRadius: 1.8)
             phone.lineWidth = 1.5; phone.stroke()
             // 顶部两道信号弧
             for r in [2.2 as CGFloat, 4.6 as CGFloat] {
                 let arc = NSBezierPath()
-                arc.appendArc(withCenter: NSPoint(x: 9, y: 13.5), radius: r,
+                arc.appendArc(withCenter: NSPoint(x: 11, y: 14.5), radius: r,
                               startAngle: 40, endAngle: 140)
                 arc.lineWidth = 1.4; arc.lineCapStyle = .round; arc.stroke()
             }
