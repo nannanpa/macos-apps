@@ -270,6 +270,9 @@ cmd_gui() {
       "$ADB" connect "$addr" >/dev/null 2>&1
     fi
   fi
+  # adb server 刚启动时 mDNS 自动发现需几秒（无线调试端口变化致 saved_addr 失效时，
+  # mdns 自动注册是唯一路径）——给 3 秒窗口再判离线
+  if ! any_device_online; then sleep 3; fi
   if ! any_device_online; then
     err "手机未连接。先在终端跑：beammount connect 手机IP:端口"
     echo "  （S24 Ultra 无线调试端口每次开关会变，需到无线调试主页重新看一眼）"
@@ -312,6 +315,7 @@ cmd_gui() {
 cmd_supervise() {
   local mnt="$1"
   local interval=60 probe_sec=8 max_strikes=2 strikes=0
+  local heals=0 max_heals=3 retrying=0
   local wdlog="$CONFIG_DIR/watchdog.log"
 
   logline() { printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >>"$wdlog"; }
@@ -337,8 +341,25 @@ cmd_supervise() {
   while :; do
     sleep "$interval"
 
-    # 挂载没了：本次生命周期结束，守护撤离
-    mount | grep -q " on ${mnt} " || { logline "挂载已不存在，守护结束"; exit 0; }
+    # 挂载没了：自愈重试中→逐轮尝试重挂（cmd_gui 成功会以新进程替换本守护）；
+    # 非重试态→本次生命周期结束，守护撤离
+    if ! mount | grep -q " on ${mnt} "; then
+      if [ "$retrying" = "1" ]; then
+        heals=$((heals+1))
+        if [ "$heals" -gt "$max_heals" ]; then
+          logline "自愈 ${heals} 轮未成功，守护退出（手机重新上线后请手动 beammount gui）"
+          exit 0
+        fi
+        logline "自愈第 ${heals}/${max_heals} 轮：尝试重新挂载"
+        if "$0" gui >/dev/null 2>&1; then
+          logline "自愈成功：已重新挂载（新守护接管）"
+          exit 0
+        fi
+        continue
+      fi
+      logline "挂载已不存在，守护结束"
+      exit 0
+    fi
 
     bad=0
     probe_ok "$mnt" || { bad=1; reason="挂载点无响应"; }
@@ -346,8 +367,21 @@ cmd_supervise() {
 
     if [ "$bad" = "0" ]; then
       [ "$strikes" -gt 0 ] && logline "恢复正常，计数清零"
-      strikes=0
+      strikes=0; heals=0
       continue
+    fi
+
+    # 假离线自愈：adb server 长跑后 mDNS 发现会卡死（休眠唤醒/网络切换后常见），
+    # 手机明明在线却报"离线"。重启 adb server 后重测一次，恢复则不冤枉真在线的手机。
+    if [ "$reason" = "手机已离线" ]; then
+      "$ADB" kill-server >/dev/null 2>&1
+      "$ADB" start-server >/dev/null 2>&1
+      sleep 2
+      if phone_up; then
+        logline "adb server 自愈成功（mDNS 卡死已恢复，挂载保持）"
+        strikes=0
+        continue
+      fi
     fi
 
     strikes=$((strikes+1))
@@ -361,10 +395,11 @@ cmd_supervise() {
     sleep 1
     if mount | grep -q " on ${mnt} "; then
       logline "推出失败，需人工处理"
-    else
-      logline "推出完成"
+      exit 0
     fi
-    exit 0
+    logline "推出完成，进入自动重挂（每 ${interval}s 一试，至多 ${max_heals} 轮）"
+    retrying=1
+    continue
   done
 }
 
