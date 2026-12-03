@@ -1,6 +1,7 @@
 // BeamMountAgent.swift — 非空挂菜单栏常驻壳
 // 只做界面与状态显示，业务逻辑全部复用 Resources/beammount 脚本
 import AppKit
+import ServiceManagement
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -13,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     lazy var panelVC = StatusPanelVC()
     var deviceModel: String?
     var connType: String?
+    var autoStartItem: NSMenuItem?
 
     let mnt = "/Users/mabin/mnt/android"
     var beamPath: String { Bundle.main.resourcePath! + "/beammount" }
@@ -76,6 +78,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let about = NSMenuItem(title: "关于 BeamMount", action: #selector(about), keyEquivalent: "")
         about.target = self
         m.addItem(about)
+        let auto = NSMenuItem(title: "开机自启", action: #selector(toggleAutoStart), keyEquivalent: "")
+        auto.target = self
+        auto.state = autoStartEnabled() ? .on : .off
+        m.addItem(auto); self.autoStartItem = auto
         let quit = NSMenuItem(title: "退出", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         m.addItem(quit)
         m.autoenablesItems = false
@@ -215,6 +221,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 标语与来源说明走 Credits.rtf（与行程助手同款风格）
         NSApp.activate(ignoringOtherApps: true)
         NSApp.orderFrontStandardAboutPanel(self)
+    }
+
+    // —— 开机自启（SMAppService，登录项注册）——
+    func autoStartEnabled() -> Bool {
+        guard #available(macOS 13.0, *) else { return false }
+        return SMAppService.mainApp.status == .enabled
+    }
+
+    @objc func toggleAutoStart() {
+        guard #available(macOS 13.0, *) else {
+            let a = NSAlert()
+            a.messageText = "此 macOS 版本不支持登录项注册（需 macOS 13+）"
+            a.runModal(); return
+        }
+        let s = SMAppService.mainApp
+        do {
+            if s.status == .enabled { try s.unregister() } else { try s.register() }
+        } catch {
+            let a = NSAlert()
+            a.messageText = "开机自启设置失败"
+            a.informativeText = error.localizedDescription
+            a.runModal()
+        }
+        autoStartItem?.state = autoStartEnabled() ? .on : .off
     }
 
     func run(_ path: String, _ args: [String]) -> String {
