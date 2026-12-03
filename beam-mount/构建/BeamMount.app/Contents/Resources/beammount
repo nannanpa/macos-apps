@@ -97,14 +97,18 @@ effective_volname() {
 
 cmd_pair() {
   need_adb
-  echo ""
-  info "手机端操作：设置 → 开发者选项 → 无线调试 → 使用配对码配对设备"
-  info "页面上会显示：IP 地址:端口  和  6 位配对码"
-  echo ""
-  read -r -p "请输入配对地址（如 192.168.1.100:37215）: " PAIR_ADDR
-  [ -z "$PAIR_ADDR" ] && { err "地址不能为空"; exit 1; }
-  read -r -p "请输入 6 位配对码: " PAIR_CODE
-  [ -z "$PAIR_CODE" ] && { err "配对码不能为空"; exit 1; }
+  local PAIR_ADDR="$1" PAIR_CODE="$2"
+  # 无参=终端交互流程；带参=被 agent（菜单栏壳）调用，跳过 read
+  if [ -z "$PAIR_ADDR" ] || [ -z "$PAIR_CODE" ]; then
+    echo ""
+    info "手机端操作：设置 → 开发者选项 → 无线调试 → 使用配对码配对设备"
+    info "页面上会显示：IP 地址:端口  和  6 位配对码"
+    echo ""
+    read -r -p "请输入配对地址（如 192.168.1.100:37215）: " PAIR_ADDR
+    [ -z "$PAIR_ADDR" ] && { err "地址不能为空"; exit 1; }
+    read -r -p "请输入 6 位配对码: " PAIR_CODE
+    [ -z "$PAIR_CODE" ] && { err "配对码不能为空"; exit 1; }
+  fi
 
   "$ADB" kill-server >/dev/null 2>&1
   "$ADB" start-server >/dev/null 2>&1
@@ -114,6 +118,7 @@ cmd_pair() {
   echo "$log"
   if echo "$log" | grep -qi "Successfully paired\|成功配对"; then
     ok "配对成功！配对信息已保存，以后不用再配对。"
+    echo "PAIR_OK"
     echo ""
     warn "注意：配对端口 ≠ 连接端口。回到手机「无线调试」主页面"
     warn "看「IP 地址和端口」那一栏（通常另一个端口），再执行："

@@ -68,6 +68,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let act = NSMenuItem(title: "挂载", action: #selector(toggleMount), keyEquivalent: "m")
         act.target = self
         m.addItem(act); self.actItem = act
+        let pair = NSMenuItem(title: "配对手机…", action: #selector(startPairing), keyEquivalent: "p")
+        pair.target = self
+        m.addItem(pair)
         let finder = NSMenuItem(title: "在访达中显示", action: #selector(openFinder), keyEquivalent: "f")
         finder.target = self
         m.addItem(finder)
@@ -221,6 +224,78 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 标语与来源说明走 Credits.rtf（与行程助手同款风格）
         NSApp.activate(ignoringOtherApps: true)
         NSApp.orderFrontStandardAboutPanel(self)
+    }
+
+    // —— 配对向导（手机端清了配对/首次使用时用）——
+    @objc func startPairing() {
+        popover?.performClose(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        let a = NSAlert()
+        a.messageText = "配对手机"
+        a.informativeText = "手机端：设置 → 开发者选项 → 无线调试 → 「使用配对码配对设备」\n屏幕会显示「IP 地址:端口」和 6 位配对码，分别填入下面两栏。\n配对只需一次；日后断连重连都不用再配。"
+        let addr = NSTextField(frame: NSRect(x: 0, y: 32, width: 260, height: 24))
+        addr.placeholderString = "192.168.x.x:配对端口"
+        let code = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        code.placeholderString = "6 位配对码"
+        let acc = NSView(frame: NSRect(x: 0, y: 0, width: 260, height: 56))
+        acc.addSubview(addr); acc.addSubview(code)
+        a.accessoryView = acc
+        a.addButton(withTitle: "配对")
+        a.addButton(withTitle: "取消")
+        a.window.initialFirstResponder = addr
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        let pa = addr.stringValue.trimmingCharacters(in: .whitespaces)
+        let pc = code.stringValue.trimmingCharacters(in: .whitespaces)
+        guard !pa.isEmpty, !pc.isEmpty else { return }
+
+        setBusy(true)
+        DispatchQueue.global().async {
+            let log = self.run(self.beamPath, ["pair", pa, pc])
+            DispatchQueue.main.async {
+                self.setBusy(false); self.refresh()
+                if log.contains("PAIR_OK") {
+                    self.askConnectAddr(pairIP: pa)
+                } else {
+                    let e = NSAlert()
+                    e.messageText = "配对失败"
+                    e.informativeText = log.isEmpty ? "脚本无输出（配对码 30 秒内有效，重开配对页再试）" : log
+                    e.runModal()
+                }
+            }
+        }
+    }
+
+    // 配对成功 → 引导填连接地址（端口在无线调试主页面，与配对端口不同）→ 连上即挂载
+    func askConnectAddr(pairIP: String) {
+        let a = NSAlert()
+        a.messageText = "配对成功！最后一步：连接"
+        a.informativeText = "回到手机「无线调试」主页面（不是配对页），看「IP 地址和端口」——\n端口与刚才的配对端口不同。补全地址后点连接："
+        let addr = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        let ipPrefix = pairIP.components(separatedBy: ":").first ?? ""
+        addr.stringValue = ipPrefix.isEmpty ? "" : "\(ipPrefix):"
+        a.accessoryView = addr
+        a.addButton(withTitle: "连接并挂载")
+        a.addButton(withTitle: "稍后再说")
+        a.window.initialFirstResponder = addr
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        let ca = addr.stringValue.trimmingCharacters(in: .whitespaces)
+        guard ca.contains(":") else { return }
+
+        setBusy(true)
+        DispatchQueue.global().async {
+            var log = self.run(self.beamPath, ["connect", ca])
+            if log.contains("connected to") {
+                log += self.run(self.beamPath, ["gui"])
+            }
+            DispatchQueue.main.async {
+                self.setBusy(false); self.refresh()
+                let ok = log.contains("connected to") || self.mountVolume() != nil
+                let r = NSAlert()
+                r.messageText = ok ? "已连接并挂载" : "连接失败"
+                r.informativeText = ok ? "手机已挂载，访达里可见。" : String(log.suffix(400))
+                r.runModal()
+            }
+        }
     }
 
     // —— 开机自启（SMAppService，登录项注册）——
