@@ -8,8 +8,9 @@
     1. 改码、编译部署验收完毕
     2. bash 打包.sh                        # dmg 产物：发布/BeamMount-<版本>-arm64.dmg
     3. 写好 发布说明-v<版本>.md             # Release 正文
-    4. README 下载链接与变更段已更新并提交
+    4. README（子目录）下载链接与变更段已更新并提交
     5. git push origin main                # Release 的 tag 会指向远端 main HEAD
+    6. 发布成功后脚本会自动改仓库首页表格的 tag 链接（输出提示后记得 commit+push）
 
 幂等：Release/资产已存在则跳过，可安全重跑。
 """
@@ -80,4 +81,16 @@ else:
     print('已上传资产：', a['name'], a['size'], 'bytes')
 
 rel2 = jload(call('GET', f'{API}/releases/{rid}'))
+
+# —— 收尾：自动更新仓库首页表格的 tag 链接（根治“首页还指向旧版本”）——
+import re
+ROOT_README = '/Users/mabin/WorkBuddy/macos-apps/README.md'
+txt = open(ROOT_README, encoding='utf-8').read()
+new_txt, n = re.subn(r'releases/tag/v[\d.]+-beammount', f'releases/tag/{TAG}', txt)
+if n:
+    open(ROOT_README, 'w', encoding='utf-8').write(new_txt)
+    print(f'首页表格链接已更新 {n} 处 → {TAG}（记得 commit + push）')
+else:
+    print('警告：首页 README 未找到 beammount tag 链接，请手工核对')
+
 print('完成：', rel2['html_url'])
